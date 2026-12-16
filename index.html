@@ -496,7 +496,7 @@ footer .series .here{display:inline-block;align-self:flex-start;margin-top:6px;p
 
 <section class="band" id="batch"><div class="wrap">
 <h2>Where the Batch Gateway fits</h2>
-<p>The llm-d Batch Gateway serves the OpenAI <code>/v1/files</code> and <code>/v1/batches</code> APIs. Behind MaaS, its routes hang off the tenant's Gateway like any model, so the same keys work for both. MaaS has code for this today: it authenticates the batch paths, limits how fast each user creates batches and files, and passes the user's name to the Batch Gateway as its tenant.</p>
+<p>The llm-d Batch Gateway serves the OpenAI <code>/v1/files</code> and <code>/v1/batches</code> APIs. Behind MaaS, its routes hang off the tenant's Gateway like any model, so the same keys work for both. MaaS has code for this today: it authenticates the batch paths, limits how fast each user creates batches and files, and passes the user's name to the Batch Gateway as its tenant. How the Batch Gateway itself schedules and runs jobs is in the <a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/">Batch Gateway explainer</a>.</p>
 <table class="diff stack" id="maptab"><thead><tr><th>Batch Gateway</th><th>MaaS</th><th>How they connect</th></tr></thead><tbody></tbody></table>
 <div class="two" style="margin-top:24px">
 <div id="bcode1"></div>
