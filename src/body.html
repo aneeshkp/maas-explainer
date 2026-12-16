@@ -1,0 +1,214 @@
+<body>
+<nav><div class="wrap">
+<b>MaaS, explained</b>
+<a href="#pieces">Pieces</a>
+<a href="#request">Follow a request</a>
+<a href="#keys">API keys</a>
+<a href="#limits">Token limits</a>
+<a href="#tls">TLS</a>
+<a href="#postgres">PostgreSQL</a>
+<a href="#tenants">Tenants</a>
+<a href="#praxis">Praxis</a>
+<a href="#batch">Batch Gateway</a>
+<a href="#open">Open questions</a>
+<button class="copy" id="theme" type="button" aria-label="Switch between dark and light">Light</button>
+</div></nav>
+
+<header class="band"><div class="wrap hero">
+<div>
+<h1>Models-as-a-Service, explained</h1>
+<p class="lede">Models-as-a-Service (MaaS) is the layer in Open Data Hub and Red Hat OpenShift AI that turns llm-d model servers into an API people can sign up for. It hands out API keys, decides who may call which model, and counts every token against a subscription.</p>
+<p class="lede" style="margin-top:6px">It does that almost entirely inside the gateway: Kuadrant, sold by Red Hat as Connectivity Link (RHCL), checks keys and token budgets, and a Rust proxy called Praxis edits requests on the way through. This page follows one request through all of it, then shows where the llm-d Batch Gateway plugs in.</p>
+<div class="btns"><a class="btn p" href="#request">Follow a request</a><a class="btn" href="#keys">Make an API key</a><a class="btn" href="#limits">Spend a token budget</a><a class="btn" href="#batch">Map it to batch</a></div>
+</div>
+<svg id="hero" viewBox="0 0 680 360" role="img" aria-label="A client calls the MaaS gateway. Inside the gateway, Praxis, Authorino and Limitador, Praxis again and the llm-d router run in order before the model servers. maas-api and PostgreSQL answer Authorino. The Batch Gateway sits behind the same gateway.">
+<rect class="box" x="10" y="140" width="84" height="64" rx="12"/><text class="h" x="22" y="168">Client</text><text class="sm" x="22" y="188">sk-oai-…</text>
+<rect class="gw" x="112" y="104" width="404" height="136" rx="16"/><text class="sm" x="128" y="126">Gateway (Envoy)</text>
+<rect class="slot pr" x="126" y="140" width="80" height="64" rx="10"/><text x="140" y="168">Praxis</text><text class="sm" x="140" y="186">pre-auth</text>
+<rect class="slot kd" x="222" y="140" width="96" height="64" rx="10"/><text x="234" y="166">Authorino</text><text x="234" y="186">Limitador</text>
+<rect class="slot pr" x="334" y="140" width="80" height="64" rx="10"/><text x="348" y="168">Praxis</text><text class="sm" x="348" y="186">post-auth</text>
+<rect class="slot ep" x="430" y="140" width="72" height="64" rx="10"/><text x="442" y="168">llm-d</text><text class="sm" x="442" y="186">router</text>
+<rect class="box" x="540" y="104" width="130" height="64" rx="12"/><text class="h" x="554" y="132">Model servers</text><text class="sm" x="554" y="152">vLLM on llm-d</text>
+<rect class="box" x="540" y="186" width="130" height="64" rx="12"/><text class="h" x="554" y="214">Batch Gateway</text><text class="sm" x="554" y="234">/v1/batches, /v1/files</text>
+<rect class="box" x="178" y="282" width="128" height="62" rx="12"/><text class="h" x="192" y="309">maas-api</text><text class="sm" x="192" y="328">keys, subscriptions</text>
+<rect class="box" x="336" y="282" width="128" height="62" rx="12"/><text class="h" x="350" y="309">PostgreSQL</text><text class="sm" x="350" y="328">api_keys table</text>
+<rect class="box" x="178" y="14" width="200" height="62" rx="12"/><text class="h" x="192" y="40">CRDs</text><text class="sm" x="192" y="60">tenants, subscriptions, policies</text>
+<path d="M94 172 H126"/><path d="M206 172 H222"/><path d="M318 172 H334"/><path d="M414 172 H430"/><path d="M502 160 L540 136"/><path d="M502 186 L540 218"/><path d="M270 204 V282"/><path d="M306 313 H336"/><path class="dash" d="M278 76 V104"/>
+<circle class="dot" r="6" fill="#ff2e7e"><animateMotion dur="5s" repeatCount="indefinite" path="M52 172 H166 H270 V282 V204 H374 H466 L540 136"/></circle>
+</svg>
+</div></header>
+
+<section class="figs band" aria-label="Key numbers"><div class="wrap">
+<div class="fig"><b>SHA<em>-</em>256</b><span>of each API key is all the database keeps. The key itself is shown once, when it is made.</span></div>
+<div class="fig"><b>60<em> s</em></b><span>default cache on key checks in Authorino, so a revoked key can keep working for up to a minute</span></div>
+<div class="fig"><b>1<em>:</em>1</b><span>one Gateway, one maas-api and one Praxis pair per tenant. The PostgreSQL database is shared.</span></div>
+<div class="fig"><b>20<em>/min</em></b><span>default batch and file creations per user, per tenant, when the Batch Gateway sits behind MaaS</span></div>
+</div></section>
+
+<section class="band" id="pieces"><div class="wrap">
+<h2>The pieces</h2>
+<p>MaaS adds no new proxy in front of the model servers. Clients call the cluster's Gateway API gateway (Istio on OpenShift). MaaS writes policies onto that gateway and runs two small services beside it. Everything else is configuration that a controller keeps in step with a handful of custom resources.</p>
+<div class="grid" id="piecegrid"></div>
+<h3 style="margin-top:30px">Kuadrant or RHCL?</h3>
+<p>Kuadrant is the upstream project. Red Hat Connectivity Link (RHCL) is Red Hat's supported build of it. Both bring the same three parts: <b>Authorino</b> (authentication and authorization), <b>Limitador</b> (counters for rate limits) and a <b>wasm-shim</b>, a WebAssembly module loaded into Envoy that calls the other two. MaaS writes Kuadrant's <code>AuthPolicy</code>, <code>TokenRateLimitPolicy</code> and <code>RateLimitPolicy</code> resources; it never talks to Authorino or Limitador directly.</p>
+<table class="diff stack" id="vertab"><thead><tr><th>Version</th><th>What it means for MaaS</th></tr></thead><tbody></tbody></table>
+</div></section>
+
+<section class="band alt" id="request"><div class="wrap">
+<h2>Follow a request</h2>
+<p>Pick a flow and step through it. Every filter in the gateway row runs inside the same Envoy, in the order shown. The boxes above and below are the services those filters call. The code under each step is copied from the source, trimmed only where marked.</p>
+<div class="seg" id="flowsel" role="radiogroup" aria-label="Flow"><button type="button" role="radio" data-f="infer" aria-checked="true">Call a model</button><button type="button" role="radio" data-f="mint" aria-checked="false">Make a key</button><button type="button" role="radio" data-f="batch" aria-checked="false">Run a batch</button></div>
+<div class="stage"><div class="scroll"><svg id="rsvg" viewBox="0 0 900 350" role="img" aria-label="The gateway filter chain and the services it calls; the active ones light up at each step"></svg></div>
+<div class="steps" id="rsteps" role="tablist" aria-label="Steps"></div>
+<div class="ctlrow"><button class="btn" id="rprev" type="button">Back</button><button class="btn p" id="rnext" type="button">Next step</button></div>
+</div>
+<div class="stepd" id="rd" role="tabpanel" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="keys"><div class="wrap">
+<h2>API keys</h2>
+<p>A key is minted by <code>POST /maas-api/v1/api-keys</code>, called with an OpenShift token or, as a Tech Preview, an OIDC token from the tenant's identity provider. The subscription is bound to the key at that moment and stored with it. Every key expires: <code>MaasTenantConfig spec.apiKeys.maxExpirationDays</code> sets the cap, 90 days by default.</p>
+<div class="two">
+<div class="panel">
+<h4>Make one in your browser</h4>
+<p>This runs the same steps as <code>GenerateAPIKey</code> in maas-api, with your browser's random numbers. Nothing leaves the page.</p>
+<div class="ctlrow" style="margin-top:6px"><button class="btn p" id="kgen" type="button">New key</button><span class="sub">12 random bytes for the key ID, 32 for the secret</span></div>
+<div class="keyshow" id="kshow" aria-live="polite"></div>
+<table class="diff stack" id="ktab"><thead><tr><th>Part</th><th>Value</th><th>Where it goes</th></tr></thead><tbody></tbody></table>
+</div>
+<div>
+<div id="kcode"></div>
+<p class="note" style="margin-top:10px">The key ID doubles as a per-key salt, and the zero byte between ID and secret stops two different splits of the same characters from hashing alike. Checks use a constant-time compare.</p>
+</div>
+</div>
+<h3 style="margin-top:28px">What happens on every call</h3>
+<div class="gpath" id="kpath"></div>
+</div></section>
+
+<section class="band alt" id="limits"><div class="wrap">
+<h2>Token rate limits</h2>
+<p>A subscription grants a budget of tokens per window, per model. maas-controller folds every subscription on a model into one <code>TokenRateLimitPolicy</code> on that model's route. Limitador keeps one counter per subscription and user. The tokens come from <code>usage.total_tokens</code> in the model's response, read by the wasm-shim after the reply.</p>
+<div class="lab">
+<div class="panel">
+<h4>Spend a budget</h4>
+<div class="scalc"><label>Limit (tokens)<input id="llim" inputmode="numeric" value="1000"></label><label>Window<input id="lwin" value="1m"></label></div>
+<p class="sub" style="margin-top:12px">Send chat requests. Each uses a random number of tokens near the size you pick.</p>
+<div class="seg" id="lsize" role="radiogroup" aria-label="Request size"><button type="button" role="radio" data-n="120" aria-checked="true">Short</button><button type="button" role="radio" data-n="450" aria-checked="false">Long</button><button type="button" role="radio" data-n="900" aria-checked="false">Huge</button></div>
+<div class="ctlrow"><button class="btn p" id="lsend" type="button">Send request</button><button class="btn" id="lreset" type="button">New window</button></div>
+<div class="meter" aria-hidden="true"><i id="lbar"></i><b id="lcap"></b></div>
+<ol class="reqlog" id="llog" aria-live="polite"></ol>
+<p class="note">Illustration of how a token limit behaves. A request is let through while the counter is under the limit, and its tokens are added once the response arrives. So one large request can take the counter past the limit; the next one gets <code>429</code>.</p>
+</div>
+<div>
+<div class="scalc"><label>Subscription<input id="lsub" value="premium-simulator-subscription"></label><label>Model (namespace/name)<input id="lmod" value="llm/premium-simulated-simulated-premium"></label></div>
+<div id="lyaml"></div>
+<p class="note" style="margin-top:8px">The 16 hex characters are the first 16 of SHA-256 over <code>models-as-a-service/&lt;subscription&gt;@&lt;model namespace&gt;/&lt;model name&gt;</code>, computed live in your browser. Authorino publishes the same value as <code>auth.identity.selected_subscription_id</code>, so the counter is per subscription and per user.</p>
+</div>
+</div>
+<div class="grid" style="margin-top:26px">
+<div class="card"><h3>Only OpenAI shapes are counted</h3><p><code>/v1/chat/completions</code> and <code>/v1/embeddings</code> return <code>usage.total_tokens</code>. Anthropic <code>/v1/messages</code> and OpenAI <code>/v1/responses</code> report input and output tokens without a total, so they still need a key and a subscription but use no token budget.</p></div>
+<div class="card"><h3>Streaming needs usage turned on</h3><p>vLLM must run with <code>--enable-force-include-usage</code>. Praxis adds <code>stream_options.include_usage</code> to streamed chat requests, so the last chunk carries the usage the wasm-shim reads.</p></div>
+<div class="card"><h3>Compressed replies are decoded first</h3><p>The counter cannot read gzip. MaaS removes <code>Accept-Encoding</code> on the way in, decodes anything compressed anyway, then compresses the reply for clients that asked. RHCL 1.5 or later is needed to count a gzipped reply.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="tls"><div class="wrap">
+<h2>TLS on every hop, mTLS on none</h2>
+<p>With the TLS overlay that MaaS installs, every connection is encrypted, and the client side checks the server's certificate against the OpenShift service CA. None of the shipped configuration asks the client side for a certificate in return. That is the difference: TLS proves the server to the caller; mutual TLS (mTLS) would also prove the caller to the server.</p>
+<div class="stage"><div class="scroll"><svg id="tsvg" viewBox="0 0 900 250" role="img" aria-label="Hops from the client through the gateway to Authorino, maas-api, PostgreSQL, Praxis and the model servers, each marked as one-way TLS"></svg></div></div>
+<table class="diff stack" id="tlstab" style="margin-top:18px"><thead><tr><th>Hop</th><th>How it is secured</th><th>Who proves what</th></tr></thead><tbody></tbody></table>
+<h3 style="margin-top:28px">What turning on mTLS would take</h3>
+<p>Every piece needed for mutual TLS already exists in the stack. None of it is switched on by MaaS today, so these are options, not defaults.</p>
+<div class="grid" id="mtlsgrid"></div>
+</div></section>
+
+<section class="band alt" id="postgres"><div class="wrap">
+<h2>The PostgreSQL schema</h2>
+<p>maas-api keeps one table, <code>api_keys</code>. It holds key hashes and their metadata; subscriptions, policies and tenants live in Kubernetes custom resources, not in the database. maas-api runs the migrations on start. The connection string comes from a Secret and the docs use <code>sslmode=require</code>, which encrypts the connection but does not check the server's certificate; <code>verify-full</code> would.</p>
+<div class="qref">
+<div id="pgfull"></div>
+<div>
+<h4 class="sub" style="margin:16px 0 6px;font-weight:600">How it got here: migrations 0001 to 0007</h4>
+<div class="tabs" id="migtabs" role="tablist" aria-label="Migrations"></div>
+<div class="tabd" id="migd" role="tabpanel"></div>
+</div>
+</div>
+<table class="diff stack" id="idxtab" style="margin-top:24px"><thead><tr><th>Index</th><th>Columns</th><th>What uses it</th></tr></thead><tbody></tbody></table>
+<div class="two">
+<div id="pgval"></div>
+<div class="panel" style="margin-top:16px"><h4>Reads and writes</h4><p>Key checks read from <code>DB_READ_CONNECTION_URL</code> when a read replica is set, and fall back to the primary. Writes (mint, revoke, delete) go to the primary. A revoked key is rejected once the replica catches up and the 60 second Authorino cache expires.</p>
+<h4>Tenants share one database</h4><p>Every tenant's maas-api uses the same database and table. Each one sets <code>TENANT_NAME</code> and adds <code>tenant = $2</code> to every query. The unique index is on <code>(key_hash, tenant)</code>, not on the hash alone.</p>
+<h4>Rows are cleaned up later</h4><p>Revoking a key sets <code>status = 'revoked'</code>. Removing a subscription or a whole tenant revokes its keys and sets <code>deleted_at</code>; those rows are dropped after <code>deletionRetentionDays</code> (90 by default). Ephemeral keys are dropped 30 minutes after they expire. Some docs call the tenant column <code>tenant_id</code>; the schema names it <code>tenant</code>.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="tenants"><div class="wrap">
+<h2>Tenants</h2>
+<p>A tenant is an <code>AITenant</code> in the <code>ai-tenants</code> namespace. Each one gets its own Gateway, its own maas-api, its own Praxis pair and, if it wants, its own OIDC identity provider. The policies and the database are where tenants meet.</p>
+<div class="stage"><div class="scroll"><svg id="tnsvg" viewBox="0 0 900 330" role="img" aria-label="Two tenants, each with a gateway, maas-api and Praxis, sharing one PostgreSQL database and the same model servers"></svg></div></div>
+<table class="diff stack" id="tntab" style="margin-top:18px"><thead><tr><th>Piece</th><th>Per tenant</th><th>Shared</th></tr></thead><tbody></tbody></table>
+<div class="tabs" id="tnytabs" role="tablist" aria-label="Tenant resources"></div>
+<div class="tabd" id="tnyd" role="tabpanel"></div>
+</div></section>
+
+<section class="band alt" id="praxis"><div class="wrap">
+<h2>Praxis</h2>
+<p>Praxis is a proxy framework written in Rust, built on a fork of Cloudflare's Pingora. Its AI add-ons (praxis-proxy/ai) know about models, providers, token usage and API translation. MaaS does not run Praxis as a proxy. It runs <b>praxis-extproc</b>, a gRPC server that speaks Envoy's external processing (ext_proc) protocol and runs only Praxis's filter pipeline. Envoy keeps the listeners, routing, TLS and upstream connections; Praxis reads and edits headers and bodies.</p>
+<div class="two">
+<div>
+<h3>Where it sits</h3>
+<p>Two Praxis Deployments per tenant, one before Kuadrant and one after it. This is the order of filters on the gateway, read from the EnvoyFilter priorities (Kuadrant 0, payload processing 10, external models 15, usage logs 20, compression 100).</p>
+<div class="chain" id="fchain"></div>
+</div>
+<div>
+<h3>What each pass does</h3>
+<div class="grid one" id="pxcards"></div>
+</div>
+</div>
+<div class="tabs" id="pxtabs" role="tablist" aria-label="Praxis config"></div>
+<div class="tabd" id="pxd" role="tabpanel"></div>
+<p class="note" style="margin-top:12px">Praxis replaced the Go Inference Payload Processor (IPP) as the default. A tenant can go back with the annotation <code>maas.opendatahub.io/payload-processing-type: ipp</code>; the controller swaps them make-before-break, keeping the old one for a two-minute drain. Praxis has its own token rate limit and metering filters, but MaaS counts tokens with Kuadrant, not Praxis.</p>
+</div></section>
+
+<section class="band" id="batch"><div class="wrap">
+<h2>Where the Batch Gateway fits</h2>
+<p>The llm-d Batch Gateway serves the OpenAI <code>/v1/files</code> and <code>/v1/batches</code> APIs. Behind MaaS, its routes hang off the tenant's Gateway like any model, so the same keys work for both. MaaS has code for this today: it authenticates the batch paths, limits how fast each user creates batches and files, and passes the user's name to the Batch Gateway as its tenant.</p>
+<table class="diff stack" id="maptab"><thead><tr><th>Batch Gateway</th><th>MaaS</th><th>How they connect</th></tr></thead><tbody></tbody></table>
+<div class="two" style="margin-top:24px">
+<div id="bcode1"></div>
+<div id="bcode2"></div>
+</div>
+<div class="grid" id="bcards" style="margin-top:24px"></div>
+</div></section>
+
+<section class="band alt" id="open"><div class="wrap">
+<h2>Open questions</h2>
+<p>These come from reading the MaaS, Praxis and Batch Gateway source side by side. None has been checked on a running cluster, and there are no MaaS end-to-end tests for batch to settle them. Each is worth a test before relying on batch behind MaaS.</p>
+<div class="grid" id="opengrid"></div>
+</div></section>
+
+<section class="band" id="sources"><div class="wrap">
+<h2>Sources</h2>
+<div class="grid" id="srcgrid"></div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<div class="series" role="navigation" aria-label="llm-d, explained series">
+<p class="series-k">This page is part of a series: <b>llm-d, explained</b></p>
+<ol>
+<li><a href="https://aneeshkp.github.io/llm-d-router-explainer/"><span class="sn">1</span><span class="st2"><b>llm-d Router</b><small>How each request gets sent to the right model server</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/kv-caching-offloading-explainer/"><span class="sn">2</span><span class="st2"><b>KV cache offloading</b><small>How KV cache lives beyond GPU memory, and how the router finds it</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/"><span class="sn">3</span><span class="st2"><b>Batch Gateway</b><small>How huge batch jobs share GPUs with chat traffic</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/llm-d-scheduling-explainer/"><span class="sn">4</span><span class="st2"><b>Router setup</b><small>Pick the scheduling, profile and flow control combination for your workload</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/Transport-LLM-explainer-/"><span class="sn">5</span><span class="st2"><b>Postgres, Redis and S3</b><small>How batch and async store jobs, queues and results</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/maas-explainer/" aria-current="page"><span class="sn">6</span><span class="st2"><b>Models-as-a-Service</b><small>API keys, token limits, RHCL, Praxis and tenants in front of llm-d</small><span class="here">You are here</span></span></a></li>
+</ol>
+</div>
+<div><b>Models-as-a-Service and the Batch Gateway, explained</b><br><span style="color:#9fc3d0">Based on models-as-a-service, Praxis, the AI Gateway controller and llm-d-batch-gateway main as of December 2026. Diagrams and the two labs are simplified illustrations; schemas, policies, config and defaults are copied from the source.</span></div>
+<div><a href="https://github.com/opendatahub-io/models-as-a-service">models-as-a-service</a> · <a href="https://github.com/llm-d/llm-d-batch-gateway">llm-d-batch-gateway</a> · <a href="https://github.com/aneeshkp/maas-explainer">page source</a></div>
+</div></footer>
+<script>
+{{JS}}
+</script>
+</body>
+</html>

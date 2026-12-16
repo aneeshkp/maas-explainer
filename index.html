@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Models-as-a-Service and the Batch Gateway, explained</title>
+<meta name="description" content="How Models-as-a-Service (MaaS) on Open Data Hub and Red Hat OpenShift AI puts API keys, subscriptions and token rate limits in front of llm-d: RHCL (Authorino and Limitador), the Envoy filter order, Praxis, TLS on every hop, the PostgreSQL schema, tenants, and how it all maps to the llm-d Batch Gateway.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://aneeshkp.github.io/maas-explainer/">
+<meta property="og:title" content="Models-as-a-Service and the Batch Gateway, explained">
+<meta property="og:description" content="Follow one request through the MaaS gateway: API keys, Authorino, Limitador token limits, Praxis, TLS, PostgreSQL, tenants, and where the llm-d Batch Gateway fits.">
+<meta property="og:image" content="https://aneeshkp.github.io/maas-explainer/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A request passing through the MaaS gateway filters: Praxis, Authorino, Limitador and the llm-d router">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Models-as-a-Service and the Batch Gateway, explained">
+<meta name="twitter:description" content="API keys, token rate limits, RHCL, Praxis, TLS, PostgreSQL and tenants in MaaS, mapped to the llm-d Batch Gateway.">
+<meta name="twitter:image" content="https://aneeshkp.github.io/maas-explainer/og-image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3d5a66,#9fc3d0);--card:light-dark(#ffffff,#0b3242);--line:light-dark(#b5d6e1,#1d4a5c);--pink:#ff2e7e;--deep:#06222e;--ice:#dff1f7;--code:light-dark(#06222e,#031820)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.08;margin:0}
+h1{font-size:clamp(38px,6vw,64px);letter-spacing:-.02em}
+h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:14px}
+h3{font-size:20px;font-weight:500;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:inherit}
+.band{padding-block:clamp(32px,5vw,72px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:18px;align-items:center;padding:12px max(5vw,16px);overflow-x:auto}
+nav b{font-family:"Space Grotesk";font-size:18px;white-space:nowrap}
+nav a{text-decoration:none;color:var(--soft);white-space:nowrap;font-size:15px}
+nav a:hover{color:var(--pink)}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:center}
+.lede{font-size:clamp(17px,1.6vw,20px);color:var(--soft);margin-top:18px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:10px;text-decoration:none;font-weight:600;border:2px solid var(--ink)}
+.btn.p{background:var(--pink);border-color:var(--pink);color:#fff}
+.btn:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+#pipe{width:100%;height:auto;display:block}
+#pipe .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+#pipe .hot{fill:var(--pink);stroke:none}
+#pipe .ink{fill:var(--ink)}
+#pipe text{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#pipe .sm{font-size:11px;fill:var(--soft)}
+#pipe .w{fill:#fff}
+#pipe path{fill:none;stroke:var(--soft);stroke-width:1.6}
+#pipe .dash{stroke-dasharray:5 5}
+.figs{background:var(--deep);color:var(--ice)}
+.figs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.fig b{display:block;font:700 clamp(34px,5vw,58px)/1 "Space Grotesk",sans-serif}
+.fig b em{font-style:normal;color:var(--pink)}
+.fig span{color:#9fc3d0;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.card p{color:var(--soft);margin:0;font-size:15.5px}
+.lab{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,4fr);gap:28px;margin-top:20px;align-items:start}
+#sim{width:100%;height:300px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:14px}
+.ctl label{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.ctl output{font-family:"Space Grotesk";color:var(--pink)}
+.sl[hidden]{display:none}
+.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.presets button{min-height:64px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);text-align:left;font:600 15px Inter;cursor:pointer}
+.presets button small{display:block;font-weight:400;color:var(--soft);font-size:13px;margin-top:2px}
+.presets button[aria-checked=true]{border-color:var(--pink);background:var(--pink);color:#fff}
+.presets button[aria-checked=true] small{color:#ffe0ec}
+.why{margin-top:14px;font-size:16px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.tiles div{background:var(--bg);border-radius:12px;padding:12px 14px}
+.tiles b{display:block;font:700 28px/1.1 "Space Grotesk",sans-serif}
+.tiles span{font-size:13.5px;color:var(--soft)}
+.ctl pre{font-size:12.5px}
+.gpath{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:10px}
+.gpath div{flex:1 1 150px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14.5px}
+.gpath div b{display:block;font-family:"Space Grotesk";font-weight:500;font-size:16px;margin-bottom:2px}
+.gpath div span{color:var(--soft)}
+@media(max-width:860px){.presets{grid-template-columns:repeat(2,minmax(0,1fr))}}
+input[type=range]{width:100%;height:44px;accent-color:var(--pink)}
+.note{font-size:13.5px;color:var(--soft)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:10px;color:var(--soft)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.states{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.st{padding:10px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:600;font-size:15px}
+.st.end{background:var(--pink);border-color:var(--pink);color:#fff}
+.arr{color:var(--soft)}
+.side{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.side .st{font-weight:500;font-size:14px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:20px}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px}
+.codehead span{font-weight:600}
+button.copy{min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 14px Inter;cursor:pointer}
+pre{background:var(--code);color:#dff1f7;border-radius:12px;padding:16px;margin:0;overflow-x:auto;font:13.5px/1.55 "JetBrains Mono",ui-monospace,monospace}
+code{overflow-wrap:anywhere}
+.chain{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+.chain div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:15px}
+.chain div:last-child{background:var(--pink);color:#fff;border-color:var(--pink)}
+.chain small{display:block;color:var(--soft);font-size:13px}
+.chain div:last-child small{color:#ffe0ec}
+.diff{width:100%;border-collapse:collapse;margin-top:16px;font-size:15px}
+.diff th,.diff td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.diff th{font-family:"Space Grotesk";font-weight:500}
+footer{background:var(--deep);color:var(--ice)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+footer a{color:var(--ice)}
+@media(max-width:860px){.hero,.lab,.two{grid-template-columns:minmax(0,1fr)}.grid{grid-template-columns:minmax(0,1fr)}.figs .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){#pipe .dot{display:none}}
+
+.qref{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:28px;margin-top:20px;align-items:start}
+#full{max-height:780px;overflow:auto}
+.gates td:first-child{white-space:nowrap}
+.gates td:nth-child(2){color:var(--soft)}
+@media(max-width:860px){.qref{grid-template-columns:minmax(0,1fr)}}
+.sbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:18px}
+button.btn{background:transparent;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
+button.btn.p{background:var(--pink);color:#fff}
+.tg{display:inline-flex;gap:8px;align-items:center;min-height:44px;font-size:15px;cursor:pointer}
+.tg input{width:20px;height:20px;accent-color:var(--pink)}
+.stage{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+.scroll{overflow-x:auto}
+#scene{display:block;width:100%;min-width:780px;height:auto}
+#scene .pan{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+#scene .lane{fill:var(--card);stroke:var(--line)}
+#scene .t{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#scene .ts{font:400 11.5px Inter,sans-serif;fill:var(--soft)}
+#scene .th{font:600 14px Inter,sans-serif;fill:var(--ink)}
+#scene .big{font:700 30px 'Space Grotesk',sans-serif;fill:var(--ink)}
+#scene .qd{fill:var(--line);transition:fill .3s}
+#scene .qd.on{fill:var(--pink)}
+#scene .qd.rt{fill:#f5a623}
+#scene .gate{fill:var(--ink);transition:opacity .3s}
+#scene .gate.open{fill:var(--pink)}
+#scene .id{fill:#7fb6c8;transition:opacity .2s}
+#scene .bd{fill:var(--pink);transition:opacity .2s}
+#scene .sat{fill:var(--soft)}
+#scene .sat.hot{fill:var(--pink)}
+#scene .sl0{fill:var(--line)}
+#scene .sl0.si{fill:#7fb6c8}
+#scene .sl0.sb{fill:var(--pink)}
+#scene .pill{fill:var(--line)}
+#scene .pill.in_progress,#scene .pill.finalizing{fill:#7fb6c8}
+#scene .pill.completed{fill:var(--pink)}
+#scene .pill.expired{fill:#f5a623}
+#scene .pillt{font:600 13px Inter,sans-serif;fill:#06222e}
+#scene .pill.completed+.pillt{fill:#fff}
+#scene .xx{stroke:var(--pink);stroke-width:4;fill:none;transition:opacity .3s}
+#scene .arr2{stroke:var(--soft);stroke-width:1.5;fill:none;stroke-dasharray:3 4}
+#scene .toast{font:600 13px Inter,sans-serif;fill:var(--ink)}
+#scene .pk{fill:var(--pink)}#scene .rk{fill:#f5a623}#scene .ek{fill:var(--ink)}#scene .ck{fill:#7fb6c8}
+.phases{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.phases button{min-height:40px;padding:6px 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.phases button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.narr{margin-top:12px;min-height:150px}
+.narr p{margin-top:6px;max-width:78ch}
+
+.odh{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:24px;margin-top:16px;align-items:start}
+.odhmap{display:flex;flex-direction:column;gap:0}
+.odhmap button{position:relative;text-align:left;min-height:56px;padding:10px 14px;margin-bottom:18px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.odhmap button:not(:nth-last-child(-n+2))::after{content:"";position:absolute;left:24px;bottom:-20px;width:2px;height:18px;background:var(--soft)}
+.odhmap button:nth-last-child(2){margin-bottom:28px}
+.odhmap button small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.odhmap .on-you{border-style:dashed}
+.odhmap .on-run{border-color:var(--pink)}
+.odhmap .on-dep{background:var(--bg)}
+.odhmap button[aria-selected=true]{background:var(--pink);border-color:var(--pink);color:#fff}
+.odhmap button[aria-selected=true] small{color:#ffe0ec}
+.odhd{position:sticky;top:70px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;min-height:320px}
+.odhd h3{margin-top:6px}.odhd h4{margin-top:12px;font-size:14px;color:var(--soft)}
+.odhd ul{margin:4px 0 0 18px;padding:0}.odhd pre{margin-top:10px}
+.otag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--soft)}
+@media(max-width:860px){.odh{grid-template-columns:minmax(0,1fr)}.odhd{position:static}}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:12px;overflow:hidden}
+.seg button{min-height:44px;padding:0 16px;border:0;background:transparent;color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.seg button[aria-checked=true]{background:var(--ink);color:var(--bg)}
+
+/* shared pieces from the series */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+.panel h4,.stepd h4{margin:12px 0 4px;font:600 13px Inter,sans-serif;color:var(--soft);text-transform:uppercase;letter-spacing:.04em}
+.panel h4:first-child{margin-top:0}
+.panel p{font-size:15.5px}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--soft);margin-right:6px}
+nav .wrap>*{flex-shrink:0}
+nav #theme{margin-left:auto}
+.alt{background:var(--card)}
+.alt .panel,.alt .card,.alt .stage{background:var(--bg)}
+.sub{color:var(--soft);font-size:15px}
+.ctlrow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:16px}
+button.btn{background:transparent;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
+button.btn.p{background:var(--pink);color:#fff}
+button.btn:disabled{opacity:.4;cursor:default}
+.seg{display:inline-flex;flex-wrap:wrap;border:2px solid var(--ink);border-radius:12px;overflow:hidden;margin-top:6px}
+.seg button{min-height:44px;padding:0 16px;border:0;background:transparent;color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.seg button[aria-checked=true]{background:var(--ink);color:var(--bg)}
+.grid.one{grid-template-columns:minmax(0,1fr);margin-top:10px;gap:12px}
+.card h3{font-size:18px}
+.card code,.diff code{font-size:.9em}
+.qref{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:28px;margin-top:10px;align-items:start}
+
+/* hero */
+#hero{width:100%;height:auto;display:block}
+#hero .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+#hero .gw{fill:none;stroke:var(--soft);stroke-width:1.5;stroke-dasharray:6 5}
+#hero .slot{stroke:none}
+#hero .pr{fill:#7fb6c8}#hero .kd{fill:var(--pink)}#hero .ep{fill:#f5a623}
+#hero text{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#hero .slot+text,#hero .slot+text+text{fill:#06222e}
+#hero .kd+text,#hero .kd+text+text{fill:#fff}
+#hero .sm{font-size:11px;fill:var(--soft)}
+#hero .h{font:700 15px "Space Grotesk",sans-serif}
+#hero path{fill:none;stroke:var(--soft);stroke-width:1.6}
+#hero .dash{stroke-dasharray:4 4}
+
+/* request walkthrough */
+.stage{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.scroll{overflow-x:auto}
+#rsvg,#tsvg,#tnsvg{display:block;width:100%;min-width:640px;height:auto}
+#rsvg .gwbox{fill:none;stroke:var(--soft);stroke-width:1.5;stroke-dasharray:6 5}
+#rsvg .nd{fill:var(--bg);stroke:var(--line);stroke-width:1.5;transition:fill .25s,stroke .25s}
+#rsvg .nd.sl{fill:var(--card)}
+#rsvg .nd.on{stroke:var(--ink);stroke-width:2.5}
+#rsvg .nd.kd.on{fill:var(--pink)}#rsvg .nd.px.on,#rsvg .nd.sl.on{fill:#7fb6c8}#rsvg .nd.ma.on,#rsvg .nd.ap.on{fill:var(--ink)}
+#rsvg .nd.pg.on{fill:#7fb6c8}#rsvg .nd.ep.on{fill:#f5a623}#rsvg .nd.bg.on{fill:#f5a623}
+#rsvg text{font:500 13px Inter,sans-serif;fill:var(--ink);pointer-events:none}
+#rsvg .ts,#tsvg .ts,#tnsvg .ts{font:400 11px Inter,sans-serif;fill:var(--soft)}
+#rsvg .nt.on,#rsvg .ts.on{fill:#06222e}
+#rsvg .nd.kd.on~.nt.on{fill:#fff}
+#rsvg .nd.ma.on+.nt,#rsvg .nd.ma.on+.nt+.ts,#rsvg .nd.ap.on+.nt,#rsvg .nd.ap.on+.nt+.ts{fill:var(--bg)}
+#rsvg .nd.kd.on+.nt,#rsvg .nd.kd.on+.nt+.ts{fill:#fff}
+#rsvg .ln{stroke:var(--line);stroke-width:1.5;fill:none}
+#rsvg .ln.on{stroke:var(--pink);stroke-width:3;stroke-dasharray:7 5;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-24}}
+.steps{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.steps button{min-width:44px;min-height:40px;padding:4px 10px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}
+.steps button[aria-selected=true]{background:var(--pink);border-color:var(--pink);color:#fff}
+.stepd{margin-top:14px;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:22px;align-items:start}
+.stepd p{font-size:15.5px}
+
+/* keys */
+.keyshow{margin-top:14px;padding:14px;border-radius:12px;background:var(--code);color:#dff1f7;font:14px/1.6 "JetBrains Mono",monospace;overflow-wrap:anywhere}
+.kp{color:#9fc3d0}.ki{color:#7fb6c8;font-weight:600}.ks{color:#ff9cc2}
+#ktab td:nth-child(2) code{overflow-wrap:anywhere}
+.gpath{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:12px}
+.gpath div{flex:1 1 170px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14.5px;position:relative}
+.gpath div b{display:block;font-family:"Space Grotesk";font-weight:500;font-size:17px;margin-bottom:2px;color:var(--pink)}
+.gpath div span{color:var(--soft)}
+
+/* limits */
+.scalc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+.scalc label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:14px}
+.scalc input{min-height:44px;padding:0 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:14px "JetBrains Mono",monospace;width:100%}
+.alt .panel .scalc input{background:var(--card)}
+.meter{position:relative;height:30px;border-radius:999px;background:var(--line);margin-top:18px;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;width:0;background:#7fb6c8;transition:width .35s}
+.meter i.over{background:var(--pink)}
+.meter b{position:absolute;inset:0;display:grid;place-items:center;font:600 13px Inter,sans-serif;color:var(--ink)}
+.reqlog{list-style:none;margin:12px 0;padding:0;font-size:14px;min-height:40px}
+.reqlog li{padding:7px 10px;border-left:4px solid var(--line);margin-bottom:6px;background:var(--card);border-radius:0 8px 8px 0}
+.alt .reqlog li{background:var(--card)}
+.reqlog li.ok{border-color:#7fb6c8}.reqlog li.warn{border-color:#f5a623}.reqlog li.no{border-color:var(--pink)}
+.reqlog b{font-family:"Space Grotesk"}
+
+/* tls and tenants */
+#tsvg .tl{stroke-width:2.5;fill:none}
+#tsvg .tl.t,#tnsvg .tl.t{stroke:var(--pink)}#tsvg .tl.p{stroke:#f5a623;stroke-dasharray:6 4}#tsvg .tl.n{stroke:var(--soft);stroke-dasharray:3 5}
+#tsvg .tp{fill:var(--bg);stroke-width:1.5}
+#tsvg .tp.t{stroke:var(--pink)}#tsvg .tp.p{stroke:#f5a623}#tsvg .tp.n{stroke:var(--soft)}
+#tsvg .tpt{font:600 11px Inter,sans-serif;fill:var(--ink)}
+.nd2{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+.alt .nd2,.stage .nd2{fill:var(--card)}
+.nd2.shr{stroke:#7fb6c8;stroke-width:2}
+.nt2{font:600 13px Inter,sans-serif;fill:var(--ink)}
+#tnsvg .th{font:700 14px "Space Grotesk",sans-serif;fill:var(--ink)}
+#tnsvg .sh{stroke:var(--soft);stroke-width:1.4;fill:none;stroke-dasharray:4 4}
+#tnsvg .tl{stroke-width:2;fill:none}
+
+/* tabs */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.tabs button{min-height:40px;padding:6px 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px "JetBrains Mono",monospace;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tabd{margin-top:4px}
+.diff td:first-child code{white-space:normal}
+#idxtab td:nth-child(2) code{white-space:normal}
+
+/* praxis chain */
+.chain div{position:relative}
+.chain div:nth-child(2),.chain div:nth-child(5){border-color:#7fb6c8;border-width:2px}
+.chain div:nth-child(3){border-color:var(--pink);border-width:2px}
+.chain div:last-child{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chain div:last-child small{color:var(--bg);opacity:.75}
+
+/* open questions */
+.oq{border-left:4px dashed #f5a623}
+
+/* series footer */
+footer .series{flex:1 1 100%;padding-bottom:26px;margin-bottom:8px;border-bottom:1px solid #1d4a5c}
+footer .series-k{margin:0 0 12px;color:#9fc3d0;font-size:14px;letter-spacing:.02em}
+footer .series-k b{color:var(--ice);font-family:'Space Grotesk',Inter,sans-serif;font-size:17px;letter-spacing:0}
+footer .series ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+footer .series a{display:flex;gap:12px;align-items:flex-start;height:100%;box-sizing:border-box;padding:14px 16px;border:1px solid #1d4a5c;border-radius:12px;background:#0b3242;color:var(--ice);text-decoration:none;transition:border-color .15s}
+footer .series a:hover,footer .series a:focus-visible{border-color:#9fc3d0}
+footer .series a[aria-current=page]{border:2px solid var(--pink);padding:13px 15px}
+footer .series .sn{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1px solid #9fc3d0;font:600 14px Inter,sans-serif}
+footer .series a[aria-current=page] .sn{background:var(--pink);border-color:var(--pink);color:#fff}
+footer .series .st2{display:flex;flex-direction:column;gap:2px;min-width:0}
+footer .series .st2 b{font-size:16px}
+footer .series .st2 small{color:#9fc3d0;font-size:14px;line-height:1.45}
+footer .series .here{display:inline-block;align-self:flex-start;margin-top:6px;padding:1px 9px;border-radius:999px;background:var(--pink);color:#fff;font:600 12px Inter,sans-serif}
+@media(max-width:860px){footer .series ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){footer .series ol{grid-template-columns:minmax(0,1fr)}}
+
+@media(max-width:860px){.stepd,.qref{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.scalc{grid-template-columns:minmax(0,1fr)}pre{font-size:12.5px}.seg button{padding:0 12px}}
+@media(prefers-reduced-motion:reduce){#rsvg .ln.on{animation:none}#hero .dot{display:none}}
+
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+<b>MaaS, explained</b>
+<a href="#pieces">Pieces</a>
+<a href="#request">Follow a request</a>
+<a href="#keys">API keys</a>
+<a href="#limits">Token limits</a>
+<a href="#tls">TLS</a>
+<a href="#postgres">PostgreSQL</a>
+<a href="#tenants">Tenants</a>
+<a href="#praxis">Praxis</a>
+<a href="#batch">Batch Gateway</a>
+<a href="#open">Open questions</a>
+<button class="copy" id="theme" type="button" aria-label="Switch between dark and light">Light</button>
+</div></nav>
+
+<header class="band"><div class="wrap hero">
+<div>
+<h1>Models-as-a-Service, explained</h1>
+<p class="lede">Models-as-a-Service (MaaS) is the layer in Open Data Hub and Red Hat OpenShift AI that turns llm-d model servers into an API people can sign up for. It hands out API keys, decides who may call which model, and counts every token against a subscription.</p>
+<p class="lede" style="margin-top:6px">It does that almost entirely inside the gateway: Kuadrant, sold by Red Hat as Connectivity Link (RHCL), checks keys and token budgets, and a Rust proxy called Praxis edits requests on the way through. This page follows one request through all of it, then shows where the llm-d Batch Gateway plugs in.</p>
+<div class="btns"><a class="btn p" href="#request">Follow a request</a><a class="btn" href="#keys">Make an API key</a><a class="btn" href="#limits">Spend a token budget</a><a class="btn" href="#batch">Map it to batch</a></div>
+</div>
+<svg id="hero" viewBox="0 0 680 360" role="img" aria-label="A client calls the MaaS gateway. Inside the gateway, Praxis, Authorino and Limitador, Praxis again and the llm-d router run in order before the model servers. maas-api and PostgreSQL answer Authorino. The Batch Gateway sits behind the same gateway.">
+<rect class="box" x="10" y="140" width="84" height="64" rx="12"/><text class="h" x="22" y="168">Client</text><text class="sm" x="22" y="188">sk-oai-…</text>
+<rect class="gw" x="112" y="104" width="404" height="136" rx="16"/><text class="sm" x="128" y="126">Gateway (Envoy)</text>
+<rect class="slot pr" x="126" y="140" width="80" height="64" rx="10"/><text x="140" y="168">Praxis</text><text class="sm" x="140" y="186">pre-auth</text>
+<rect class="slot kd" x="222" y="140" width="96" height="64" rx="10"/><text x="234" y="166">Authorino</text><text x="234" y="186">Limitador</text>
+<rect class="slot pr" x="334" y="140" width="80" height="64" rx="10"/><text x="348" y="168">Praxis</text><text class="sm" x="348" y="186">post-auth</text>
+<rect class="slot ep" x="430" y="140" width="72" height="64" rx="10"/><text x="442" y="168">llm-d</text><text class="sm" x="442" y="186">router</text>
+<rect class="box" x="540" y="104" width="130" height="64" rx="12"/><text class="h" x="554" y="132">Model servers</text><text class="sm" x="554" y="152">vLLM on llm-d</text>
+<rect class="box" x="540" y="186" width="130" height="64" rx="12"/><text class="h" x="554" y="214">Batch Gateway</text><text class="sm" x="554" y="234">/v1/batches, /v1/files</text>
+<rect class="box" x="178" y="282" width="128" height="62" rx="12"/><text class="h" x="192" y="309">maas-api</text><text class="sm" x="192" y="328">keys, subscriptions</text>
+<rect class="box" x="336" y="282" width="128" height="62" rx="12"/><text class="h" x="350" y="309">PostgreSQL</text><text class="sm" x="350" y="328">api_keys table</text>
+<rect class="box" x="178" y="14" width="200" height="62" rx="12"/><text class="h" x="192" y="40">CRDs</text><text class="sm" x="192" y="60">tenants, subscriptions, policies</text>
+<path d="M94 172 H126"/><path d="M206 172 H222"/><path d="M318 172 H334"/><path d="M414 172 H430"/><path d="M502 160 L540 136"/><path d="M502 186 L540 218"/><path d="M270 204 V282"/><path d="M306 313 H336"/><path class="dash" d="M278 76 V104"/>
+<circle class="dot" r="6" fill="#ff2e7e"><animateMotion dur="5s" repeatCount="indefinite" path="M52 172 H166 H270 V282 V204 H374 H466 L540 136"/></circle>
+</svg>
+</div></header>
+
+<section class="figs band" aria-label="Key numbers"><div class="wrap">
+<div class="fig"><b>SHA<em>-</em>256</b><span>of each API key is all the database keeps. The key itself is shown once, when it is made.</span></div>
+<div class="fig"><b>60<em> s</em></b><span>default cache on key checks in Authorino, so a revoked key can keep working for up to a minute</span></div>
+<div class="fig"><b>1<em>:</em>1</b><span>one Gateway, one maas-api and one Praxis pair per tenant. The PostgreSQL database is shared.</span></div>
+<div class="fig"><b>20<em>/min</em></b><span>default batch and file creations per user, per tenant, when the Batch Gateway sits behind MaaS</span></div>
+</div></section>
+
+<section class="band" id="pieces"><div class="wrap">
+<h2>The pieces</h2>
+<p>MaaS adds no new proxy in front of the model servers. Clients call the cluster's Gateway API gateway (Istio on OpenShift). MaaS writes policies onto that gateway and runs two small services beside it. Everything else is configuration that a controller keeps in step with a handful of custom resources.</p>
+<div class="grid" id="piecegrid"></div>
+<h3 style="margin-top:30px">Kuadrant or RHCL?</h3>
+<p>Kuadrant is the upstream project. Red Hat Connectivity Link (RHCL) is Red Hat's supported build of it. Both bring the same three parts: <b>Authorino</b> (authentication and authorization), <b>Limitador</b> (counters for rate limits) and a <b>wasm-shim</b>, a WebAssembly module loaded into Envoy that calls the other two. MaaS writes Kuadrant's <code>AuthPolicy</code>, <code>TokenRateLimitPolicy</code> and <code>RateLimitPolicy</code> resources; it never talks to Authorino or Limitador directly.</p>
+<table class="diff stack" id="vertab"><thead><tr><th>Version</th><th>What it means for MaaS</th></tr></thead><tbody></tbody></table>
+</div></section>
+
+<section class="band alt" id="request"><div class="wrap">
+<h2>Follow a request</h2>
+<p>Pick a flow and step through it. Every filter in the gateway row runs inside the same Envoy, in the order shown. The boxes above and below are the services those filters call. The code under each step is copied from the source, trimmed only where marked.</p>
+<div class="seg" id="flowsel" role="radiogroup" aria-label="Flow"><button type="button" role="radio" data-f="infer" aria-checked="true">Call a model</button><button type="button" role="radio" data-f="mint" aria-checked="false">Make a key</button><button type="button" role="radio" data-f="batch" aria-checked="false">Run a batch</button></div>
+<div class="stage"><div class="scroll"><svg id="rsvg" viewBox="0 0 900 350" role="img" aria-label="The gateway filter chain and the services it calls; the active ones light up at each step"></svg></div>
+<div class="steps" id="rsteps" role="tablist" aria-label="Steps"></div>
+<div class="ctlrow"><button class="btn" id="rprev" type="button">Back</button><button class="btn p" id="rnext" type="button">Next step</button></div>
+</div>
+<div class="stepd" id="rd" role="tabpanel" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="keys"><div class="wrap">
+<h2>API keys</h2>
+<p>A key is minted by <code>POST /maas-api/v1/api-keys</code>, called with an OpenShift token or, as a Tech Preview, an OIDC token from the tenant's identity provider. The subscription is bound to the key at that moment and stored with it. Every key expires: <code>MaasTenantConfig spec.apiKeys.maxExpirationDays</code> sets the cap, 90 days by default.</p>
+<div class="two">
+<div class="panel">
+<h4>Make one in your browser</h4>
+<p>This runs the same steps as <code>GenerateAPIKey</code> in maas-api, with your browser's random numbers. Nothing leaves the page.</p>
+<div class="ctlrow" style="margin-top:6px"><button class="btn p" id="kgen" type="button">New key</button><span class="sub">12 random bytes for the key ID, 32 for the secret</span></div>
+<div class="keyshow" id="kshow" aria-live="polite"></div>
+<table class="diff stack" id="ktab"><thead><tr><th>Part</th><th>Value</th><th>Where it goes</th></tr></thead><tbody></tbody></table>
+</div>
+<div>
+<div id="kcode"></div>
+<p class="note" style="margin-top:10px">The key ID doubles as a per-key salt, and the zero byte between ID and secret stops two different splits of the same characters from hashing alike. Checks use a constant-time compare.</p>
+</div>
+</div>
+<h3 style="margin-top:28px">What happens on every call</h3>
+<div class="gpath" id="kpath"></div>
+</div></section>
+
+<section class="band alt" id="limits"><div class="wrap">
+<h2>Token rate limits</h2>
+<p>A subscription grants a budget of tokens per window, per model. maas-controller folds every subscription on a model into one <code>TokenRateLimitPolicy</code> on that model's route. Limitador keeps one counter per subscription and user. The tokens come from <code>usage.total_tokens</code> in the model's response, read by the wasm-shim after the reply.</p>
+<div class="lab">
+<div class="panel">
+<h4>Spend a budget</h4>
+<div class="scalc"><label>Limit (tokens)<input id="llim" inputmode="numeric" value="1000"></label><label>Window<input id="lwin" value="1m"></label></div>
+<p class="sub" style="margin-top:12px">Send chat requests. Each uses a random number of tokens near the size you pick.</p>
+<div class="seg" id="lsize" role="radiogroup" aria-label="Request size"><button type="button" role="radio" data-n="120" aria-checked="true">Short</button><button type="button" role="radio" data-n="450" aria-checked="false">Long</button><button type="button" role="radio" data-n="900" aria-checked="false">Huge</button></div>
+<div class="ctlrow"><button class="btn p" id="lsend" type="button">Send request</button><button class="btn" id="lreset" type="button">New window</button></div>
+<div class="meter" aria-hidden="true"><i id="lbar"></i><b id="lcap"></b></div>
+<ol class="reqlog" id="llog" aria-live="polite"></ol>
+<p class="note">Illustration of how a token limit behaves. A request is let through while the counter is under the limit, and its tokens are added once the response arrives. So one large request can take the counter past the limit; the next one gets <code>429</code>.</p>
+</div>
+<div>
+<div class="scalc"><label>Subscription<input id="lsub" value="premium-simulator-subscription"></label><label>Model (namespace/name)<input id="lmod" value="llm/premium-simulated-simulated-premium"></label></div>
+<div id="lyaml"></div>
+<p class="note" style="margin-top:8px">The 16 hex characters are the first 16 of SHA-256 over <code>models-as-a-service/&lt;subscription&gt;@&lt;model namespace&gt;/&lt;model name&gt;</code>, computed live in your browser. Authorino publishes the same value as <code>auth.identity.selected_subscription_id</code>, so the counter is per subscription and per user.</p>
+</div>
+</div>
+<div class="grid" style="margin-top:26px">
+<div class="card"><h3>Only OpenAI shapes are counted</h3><p><code>/v1/chat/completions</code> and <code>/v1/embeddings</code> return <code>usage.total_tokens</code>. Anthropic <code>/v1/messages</code> and OpenAI <code>/v1/responses</code> report input and output tokens without a total, so they still need a key and a subscription but use no token budget.</p></div>
+<div class="card"><h3>Streaming needs usage turned on</h3><p>vLLM must run with <code>--enable-force-include-usage</code>. Praxis adds <code>stream_options.include_usage</code> to streamed chat requests, so the last chunk carries the usage the wasm-shim reads.</p></div>
+<div class="card"><h3>Compressed replies are decoded first</h3><p>The counter cannot read gzip. MaaS removes <code>Accept-Encoding</code> on the way in, decodes anything compressed anyway, then compresses the reply for clients that asked. RHCL 1.5 or later is needed to count a gzipped reply.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="tls"><div class="wrap">
+<h2>TLS on every hop, mTLS on none</h2>
+<p>With the TLS overlay that MaaS installs, every connection is encrypted, and the client side checks the server's certificate against the OpenShift service CA. None of the shipped configuration asks the client side for a certificate in return. That is the difference: TLS proves the server to the caller; mutual TLS (mTLS) would also prove the caller to the server.</p>
+<div class="stage"><div class="scroll"><svg id="tsvg" viewBox="0 0 900 250" role="img" aria-label="Hops from the client through the gateway to Authorino, maas-api, PostgreSQL, Praxis and the model servers, each marked as one-way TLS"></svg></div></div>
+<table class="diff stack" id="tlstab" style="margin-top:18px"><thead><tr><th>Hop</th><th>How it is secured</th><th>Who proves what</th></tr></thead><tbody></tbody></table>
+<h3 style="margin-top:28px">What turning on mTLS would take</h3>
+<p>Every piece needed for mutual TLS already exists in the stack. None of it is switched on by MaaS today, so these are options, not defaults.</p>
+<div class="grid" id="mtlsgrid"></div>
+</div></section>
+
+<section class="band alt" id="postgres"><div class="wrap">
+<h2>The PostgreSQL schema</h2>
+<p>maas-api keeps one table, <code>api_keys</code>. It holds key hashes and their metadata; subscriptions, policies and tenants live in Kubernetes custom resources, not in the database. maas-api runs the migrations on start. The connection string comes from a Secret and the docs use <code>sslmode=require</code>, which encrypts the connection but does not check the server's certificate; <code>verify-full</code> would.</p>
+<div class="qref">
+<div id="pgfull"></div>
+<div>
+<h4 class="sub" style="margin:16px 0 6px;font-weight:600">How it got here: migrations 0001 to 0007</h4>
+<div class="tabs" id="migtabs" role="tablist" aria-label="Migrations"></div>
+<div class="tabd" id="migd" role="tabpanel"></div>
+</div>
+</div>
+<table class="diff stack" id="idxtab" style="margin-top:24px"><thead><tr><th>Index</th><th>Columns</th><th>What uses it</th></tr></thead><tbody></tbody></table>
+<div class="two">
+<div id="pgval"></div>
+<div class="panel" style="margin-top:16px"><h4>Reads and writes</h4><p>Key checks read from <code>DB_READ_CONNECTION_URL</code> when a read replica is set, and fall back to the primary. Writes (mint, revoke, delete) go to the primary. A revoked key is rejected once the replica catches up and the 60 second Authorino cache expires.</p>
+<h4>Tenants share one database</h4><p>Every tenant's maas-api uses the same database and table. Each one sets <code>TENANT_NAME</code> and adds <code>tenant = $2</code> to every query. The unique index is on <code>(key_hash, tenant)</code>, not on the hash alone.</p>
+<h4>Rows are cleaned up later</h4><p>Revoking a key sets <code>status = 'revoked'</code>. Removing a subscription or a whole tenant revokes its keys and sets <code>deleted_at</code>; those rows are dropped after <code>deletionRetentionDays</code> (90 by default). Ephemeral keys are dropped 30 minutes after they expire. Some docs call the tenant column <code>tenant_id</code>; the schema names it <code>tenant</code>.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="tenants"><div class="wrap">
+<h2>Tenants</h2>
+<p>A tenant is an <code>AITenant</code> in the <code>ai-tenants</code> namespace. Each one gets its own Gateway, its own maas-api, its own Praxis pair and, if it wants, its own OIDC identity provider. The policies and the database are where tenants meet.</p>
+<div class="stage"><div class="scroll"><svg id="tnsvg" viewBox="0 0 900 330" role="img" aria-label="Two tenants, each with a gateway, maas-api and Praxis, sharing one PostgreSQL database and the same model servers"></svg></div></div>
+<table class="diff stack" id="tntab" style="margin-top:18px"><thead><tr><th>Piece</th><th>Per tenant</th><th>Shared</th></tr></thead><tbody></tbody></table>
+<div class="tabs" id="tnytabs" role="tablist" aria-label="Tenant resources"></div>
+<div class="tabd" id="tnyd" role="tabpanel"></div>
+</div></section>
+
+<section class="band alt" id="praxis"><div class="wrap">
+<h2>Praxis</h2>
+<p>Praxis is a proxy framework written in Rust, built on a fork of Cloudflare's Pingora. Its AI add-ons (praxis-proxy/ai) know about models, providers, token usage and API translation. MaaS does not run Praxis as a proxy. It runs <b>praxis-extproc</b>, a gRPC server that speaks Envoy's external processing (ext_proc) protocol and runs only Praxis's filter pipeline. Envoy keeps the listeners, routing, TLS and upstream connections; Praxis reads and edits headers and bodies.</p>
+<div class="two">
+<div>
+<h3>Where it sits</h3>
+<p>Two Praxis Deployments per tenant, one before Kuadrant and one after it. This is the order of filters on the gateway, read from the EnvoyFilter priorities (Kuadrant 0, payload processing 10, external models 15, usage logs 20, compression 100).</p>
+<div class="chain" id="fchain"></div>
+</div>
+<div>
+<h3>What each pass does</h3>
+<div class="grid one" id="pxcards"></div>
+</div>
+</div>
+<div class="tabs" id="pxtabs" role="tablist" aria-label="Praxis config"></div>
+<div class="tabd" id="pxd" role="tabpanel"></div>
+<p class="note" style="margin-top:12px">Praxis replaced the Go Inference Payload Processor (IPP) as the default. A tenant can go back with the annotation <code>maas.opendatahub.io/payload-processing-type: ipp</code>; the controller swaps them make-before-break, keeping the old one for a two-minute drain. Praxis has its own token rate limit and metering filters, but MaaS counts tokens with Kuadrant, not Praxis.</p>
+</div></section>
+
+<section class="band" id="batch"><div class="wrap">
+<h2>Where the Batch Gateway fits</h2>
+<p>The llm-d Batch Gateway serves the OpenAI <code>/v1/files</code> and <code>/v1/batches</code> APIs. Behind MaaS, its routes hang off the tenant's Gateway like any model, so the same keys work for both. MaaS has code for this today: it authenticates the batch paths, limits how fast each user creates batches and files, and passes the user's name to the Batch Gateway as its tenant.</p>
+<table class="diff stack" id="maptab"><thead><tr><th>Batch Gateway</th><th>MaaS</th><th>How they connect</th></tr></thead><tbody></tbody></table>
+<div class="two" style="margin-top:24px">
+<div id="bcode1"></div>
+<div id="bcode2"></div>
+</div>
+<div class="grid" id="bcards" style="margin-top:24px"></div>
+</div></section>
+
+<section class="band alt" id="open"><div class="wrap">
+<h2>Open questions</h2>
+<p>These come from reading the MaaS, Praxis and Batch Gateway source side by side. None has been checked on a running cluster, and there are no MaaS end-to-end tests for batch to settle them. Each is worth a test before relying on batch behind MaaS.</p>
+<div class="grid" id="opengrid"></div>
+</div></section>
+
+<section class="band" id="sources"><div class="wrap">
+<h2>Sources</h2>
+<div class="grid" id="srcgrid"></div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<div class="series" role="navigation" aria-label="llm-d, explained series">
+<p class="series-k">This page is part of a series: <b>llm-d, explained</b></p>
+<ol>
+<li><a href="https://aneeshkp.github.io/llm-d-router-explainer/"><span class="sn">1</span><span class="st2"><b>llm-d Router</b><small>How each request gets sent to the right model server</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/kv-caching-offloading-explainer/"><span class="sn">2</span><span class="st2"><b>KV cache offloading</b><small>How KV cache lives beyond GPU memory, and how the router finds it</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/"><span class="sn">3</span><span class="st2"><b>Batch Gateway</b><small>How huge batch jobs share GPUs with chat traffic</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/llm-d-scheduling-explainer/"><span class="sn">4</span><span class="st2"><b>Router setup</b><small>Pick the scheduling, profile and flow control combination for your workload</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/Transport-LLM-explainer-/"><span class="sn">5</span><span class="st2"><b>Postgres, Redis and S3</b><small>How batch and async store jobs, queues and results</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/maas-explainer/" aria-current="page"><span class="sn">6</span><span class="st2"><b>Models-as-a-Service</b><small>API keys, token limits, RHCL, Praxis and tenants in front of llm-d</small><span class="here">You are here</span></span></a></li>
+</ol>
+</div>
+<div><b>Models-as-a-Service and the Batch Gateway, explained</b><br><span style="color:#9fc3d0">Based on models-as-a-service, Praxis, the AI Gateway controller and llm-d-batch-gateway main as of December 2026. Diagrams and the two labs are simplified illustrations; schemas, policies, config and defaults are copied from the source.</span></div>
+<div><a href="https://github.com/opendatahub-io/models-as-a-service">models-as-a-service</a> · <a href="https://github.com/llm-d/llm-d-batch-gateway">llm-d-batch-gateway</a> · <a href="https://github.com/aneeshkp/maas-explainer">page source</a></div>
+</div></footer>
+<script>
+{
+/* data.js: copied or condensed from models-as-a-service d53eb15, praxis-extproc f340e9f, ai-gateway-controller 63e55ac and llm-d-batch-gateway c101edd */
+const PIECES=[
+ ['Gateway','The cluster\'s Gateway API gateway, <code>maas-default-gateway</code> in <code>openshift-ingress</code> for the default tenant. It is Envoy, run by Istio. Every model, maas-api and the Batch Gateway are routes on it.'],
+ ['Authorino','Kuadrant\'s auth service. For each request it checks the API key or token, asks maas-api which subscription applies, decides yes or no, and adds trusted <code>X-MaaS-*</code> headers.'],
+ ['Limitador','Kuadrant\'s counter service. It holds one token counter per subscription and user, per window, and says whether the next request fits.'],
+ ['maas-api','A Go service, one per tenant. It mints and revokes API keys, answers Authorino\'s two lookups (is this key valid, which subscription applies), and lists models.'],
+ ['maas-controller','Turns MaaS resources into Kuadrant policies, routes, EnvoyFilters, Deployments and Secrets, and keeps them in step. It also runs the tenant reconciler.'],
+ ['Praxis','A Rust proxy whose filter pipeline runs as an Envoy external processor. It copies the model name to a header before auth and strips credentials after it.'],
+ ['llm-d router (EPP)','The endpoint picker from llm-d. It picks the model server pod, using the objective and fairness headers that MaaS sets from the subscription.'],
+ ['PostgreSQL','Holds API key hashes and their metadata, in one table, shared by all tenants. You bring the database; MaaS only needs a connection string.'],
+ ['Custom resources','<code>AITenant</code>, <code>MaasTenantConfig</code>, <code>MaaSModelRef</code>, <code>MaaSAuthPolicy</code> (who may call a model), <code>MaaSSubscription</code> (token budgets), <code>ExternalModel</code>.']
+];
+const VERSIONS=[
+ ['Kuadrant 1.4.2 or later','Needed so Authorino strips the client\'s Authorization header after checking it. MaaS 0.1 and 0.2 need it, or RHCL 1.3.'],
+ ['RHCL 1.4.0','A wasm-shim bug lets requests skip auth without an error. Avoid it.'],
+ ['RHCL 1.5.0','Closes requests after about 45 seconds, which cuts long generations. Use 1.5.1 or later.'],
+ ['RHOAI 3.6','Kuadrant 1.4.2 or later (but not 1.6.0), or RHCL 1.5.1 or later.'],
+ ['RHCL 1.5 or later','Needed to count tokens in a reply the model server compressed anyway.']
+];
+/* request walkthrough: nodes [x,y,w,h,label,sub,kind] */
+const RN={
+ client:[10,148,88,58,'Client','','ap'],
+ s_pre:[132,146,92,62,'Praxis','pre-auth','sl'],
+ s_kd:[236,146,92,62,'Kuadrant','wasm-shim','sl'],
+ s_post:[340,146,92,62,'Praxis','post-auth','sl'],
+ s_epp:[444,146,92,62,'EPP','ext_proc','sl'],
+ s_rt:[548,146,92,62,'Router','','sl'],
+ praxpre:[132,16,92,54,'Praxis','pre Deployment','px'],
+ authz:[236,16,92,54,'Authorino','','kd'],
+ api:[340,16,92,54,'maas-api','tenant','ma'],
+ pg:[444,16,92,54,'PostgreSQL','api_keys','pg'],
+ lim:[236,284,92,54,'Limitador','counters','kd'],
+ praxpost:[340,284,92,54,'Praxis','post Deployment','px'],
+ epp:[444,284,92,54,'EPP','llm-d router','ep'],
+ model:[690,40,196,58,'Model servers','vLLM','ap'],
+ bapi:[690,134,196,58,'Batch API server','/v1/batches','bg'],
+ bproc:[690,236,196,58,'Batch processor','one call per line','bg']
+};
+const RE={
+ 'client-s_pre':'M98 177 H132','s_pre-s_kd':'M224 177 H236','s_kd-s_post':'M328 177 H340','s_post-s_epp':'M432 177 H444','s_epp-s_rt':'M536 177 H548',
+ 's_pre-praxpre':'M178 146 V70','s_kd-authz':'M282 146 V70','authz-api':'M328 43 H340','api-pg':'M432 43 H444',
+ 's_kd-lim':'M282 208 V284','s_post-praxpost':'M386 208 V284','s_epp-epp':'M490 208 V284',
+ 's_rt-model':'M640 168 C665 168 665 69 690 69','s_rt-bapi':'M640 177 C665 177 665 163 690 163','s_rt-api':'M594 146 C594 110 470 110 432 60',
+ 'bapi-bproc':'M788 192 V236','bproc-client':'M690 265 C620 340 90 345 54 206'
+};
+const CURL_INFER=`curl -sS "https://\${HOST}/v1/chat/completions" \\
+  -H "Authorization: Bearer sk-oai-8K3xQ2mW9pTz4rLb_Yv7…" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model": "premium-simulated-simulated-premium",
+       "messages": [{"role": "user", "content": "Hello"}],
+       "stream": true}'`;
+const PRE_CHAIN=`# ConfigMap payload-processing-plugins, key pre-extproc.yaml
+filter_chains:
+  - name: bbr
+    filters:
+      - filter: headers              # a client may not set this header itself
+        request_remove:
+          - X-Gateway-Model-Name
+      - filter: json_body            # copy the body's model into the header
+        request_extract:
+          - pointer: /model
+            header: X-Gateway-Model-Name
+        on_invalid: continue
+      - filter: llmisvc_model_provider_resolver
+        header: X-Gateway-Model-Name`;
+const AUTHN=`# AuthPolicy maas-gateway-auth (rendered by maas-controller, trimmed)
+authentication:
+  api-keys:
+    when: [{selector: request.headers.authorization,
+            operator: matches, value: "^Bearer sk-oai-.*"}]
+    plain: {selector: request.headers.authorization}
+    priority: 0
+  openshift-identities:
+    kubernetesTokenReview: {audiences: [<cluster audience>]}
+    priority: 2
+metadata:
+  apiKeyValidation:
+    http:
+      method: POST
+      url: https://maas-api.<infra-ns>.svc.cluster.local:8443/internal/v1/api-keys/validate
+      body: {expression: '{"key": auth.identity.replace("Bearer ", "")}'}
+    cache: {ttl: 60}`;
+const VALIDATE_SQL=`-- maas-api, store_postgres.go GetByHash
+SELECT id, username, name, description, user_groups,
+       subscription, tenant, status, expires_at, last_used_at, ephemeral
+FROM api_keys
+WHERE key_hash = $1 AND tenant = $2 AND deleted_at IS NULL
+-- $1 = hex(SHA-256(key_id || '\\0' || secret)), $2 = this maas-api's TENANT_NAME`;
+const SUBSEL=`# AuthPolicy maas-gateway-auth, continued (trimmed)
+metadata:
+  subscription-info:
+    http:
+      method: POST
+      url: https://maas-api.<infra-ns>.svc.cluster.local:8443/internal/v1/subscriptions/select
+      body: {groups, username, requestedSubscription, requestedModel}
+    cache: {ttl: 60}
+authorization:
+  require-group-membership:
+    rego: |
+      allow {
+        object.get(input.auth.metadata["subscription-info"], "accessAllowed", false) == true
+      }
+  # also: deny any request that sends its own x-maas-username, x-maas-group,
+  # x-maas-subscription, x-maas-organization-id ... headers`;
+const RESP_HDRS=`# AuthPolicy maas-gateway-auth, response.success.headers (trimmed)
+X-MaaS-Username:          auth.metadata.apiKeyValidation.username
+X-MaaS-Group:             groups from the key record
+X-MaaS-Subscription:      the subscription picked by maas-api
+x-maas-keyname:           the key's name
+# llm-d flow-control headers, always set, empty when unknown,
+# lowercase so they replace every copy the client sent
+x-llm-d-inference-objective:     subscription-info.objective
+x-gateway-inference-objective:   subscription-info.objective
+x-llm-d-inference-fairness-id:   subscription-info.fairnessId   # the tenant name
+x-gateway-inference-fairness-id: subscription-info.fairnessId
+x-maas-organization-id:          subscription-info.organizationId`;
+const TRLP_SNIP=`apiVersion: kuadrant.io/v1alpha1
+kind: TokenRateLimitPolicy          # one per model route, from all subscriptions
+spec:
+  targetRef: {kind: HTTPRoute, name: <model route>}
+  limits:
+    tokens-1000-per-1m:
+      rates: [{limit: 1000, window: 1m}]
+      when:
+        - predicate: >-
+            (auth.identity.selected_subscription_id == "<16 hex>")
+            && !(request.method == "GET" && request.url_path.endsWith("/v1/models"))
+      counters:
+        - expression: auth.identity.selected_subscription_id
+        - expression: auth.identity.userid`;
+const POST_CHAIN=`# ConfigMap payload-processing-plugins, key extproc.yaml (trimmed)
+filter_chains:
+  - name: ipp
+    filters:
+      - filter: headers
+        conditions:                  # skip these paths, strip everywhere else
+          - unless: {path_prefix: /maas-api}
+          - unless: {path_prefix: /v1/models}
+          - unless: {path_prefix: /v1/subscriptions}
+          - unless: {path_prefix: /v1/api-keys}
+          - unless: {path: /v1/me}
+        request_remove:
+          - authorization
+          - x-api-key
+          - x-maas-username
+          - x-maas-group
+          - x-maas-subscription
+          - x-maas-tenant
+          # ... 17 more x-maas-* headers
+      - filter: request_id
+      - filter: stream_usage_inject  # stream_options.include_usage = true`;
+const USAGE=`data: {"id":"chatcmpl-…","choices":[],
+       "usage":{"prompt_tokens":12,"completion_tokens":188,"total_tokens":200}}
+
+data: [DONE]
+
+# The wasm-shim reads usage.total_tokens and reports 200 to Limitador
+# for counter (selected_subscription_id, userid). The client sees nothing extra.`;
+const MINT_CURL=`curl -sS -X POST "https://\${HOST}/maas-api/v1/api-keys" \\
+  -H "Authorization: Bearer $(oc whoami -t)" \\
+  -H "Content-Type: application/json" \\
+  -d '{"name": "laptop", "subscription": "premium-simulator-subscription",
+       "expiresIn": "30d"}'`;
+const MINT_DENY=`# AuthPolicy maas-gateway-auth, authorization (trimmed)
+deny-api-key-management:
+  # API keys are inference credentials, not management credentials.
+  # A request to the key-management paths that carries sk-oai-… is refused here.
+openshift-identities:
+  kubernetesTokenReview: {audiences: [<cluster audience>]}   # checks the oc token`;
+const MINT_RESP=`HTTP/1.1 201 Created
+{
+  "key": "sk-oai-8K3xQ2mW9pTz4rLb_Yv7…",   <- only time it is shown
+  "keyPrefix": "sk-oai-8K3xQ2mW9pTz...",
+  "name": "laptop",
+  "subscription": "premium-simulator-subscription",
+  "expiresAt": "2027-01-15T00:20:25Z"
+}
+-- stored: id, username, name, key_hash, user_groups, subscription,
+--         tenant, expires_at.  Never the key.`;
+const BATCH_CURL=`curl -sS "https://\${HOST}/v1/files" -H "Authorization: Bearer sk-oai-…" \\
+  -F purpose=batch -F file=@input.jsonl
+curl -sS "https://\${HOST}/v1/batches" -H "Authorization: Bearer sk-oai-…" \\
+  -H "Content-Type: application/json" \\
+  -d '{"input_file_id": "file-…", "endpoint": "/v1/chat/completions",
+       "completion_window": "24h"}'`;
+const BATCH_RLP=`apiVersion: kuadrant.io/v1
+kind: RateLimitPolicy
+metadata:
+  name: maas-batch-limit-<route>-<8 hex of sha256(tenant namespace)>
+  labels: {app.kubernetes.io/component: batch-creation-limit}
+spec:
+  targetRef: {kind: HTTPRoute, name: <batch route>}
+  limits:
+    creation-per-user:
+      when:
+        - predicate: >-
+            (request.method == "POST" && (
+             request.path == "/v1/batches" || request.path.startsWith("/v1/batches?") ||
+             request.path == "/v1/files" || request.path.startsWith("/v1/files?")))
+      rates: [{limit: 20, window: 1m}]    # MaasTenantConfig spec.batch.creationRateLimit
+      counters: [{expression: auth.identity.userid}]`;
+const BATCH_API=`# llm-d-batch-gateway charts/batch-gateway/values.yaml
+apiserver:
+  config:
+    inputHeaders:
+      tenant: "X-MaaS-Username"      # the MaaS user becomes the batch tenant
+      proxy_token: "X-Gateway-Token"
+    allowAnonymousTenant: false      # chart default
+    batchAPI:
+      passThroughHeaders:
+        - Authorization              # kept with the job as tag "pth:Authorization"`;
+const BATCH_PROC=`# headers the processor puts on each inference call
+Authorization: <the caller's own key, from the job's pth: tag>
+x-llm-d-inference-objective: <batch objective, e.g. batch-sheddable>
+x-gateway-inference-fairness-id: <job tenant>
+x-llm-d-slo-ttft-ms: <time left before the batch deadline>
+# then: POST https://<gateway>/v1/chat/completions, the same path as a chat call`;
+const BATCH_AGAIN=`# Back through maas-gateway-auth, as for any inference call:
+#   key checked, subscription picked, tokens counted against the user.
+# Response headers then overwrite the processor's values:
+x-llm-d-inference-objective: subscription-info.objective     # not the batch one
+x-gateway-inference-fairness-id: subscription-info.fairnessId # the MaaS tenant
+# Over budget? Limitador answers 429; the processor backs off and retries the line.`;
+
+const FLOWS={
+infer:[
+ {t:'The client calls the gateway',on:['client','s_pre'],ln:['client-s_pre'],txt:'<p>Any OpenAI client works. The model can be named in the body (as here) or in the path, using the per-model URL that <code>/v1/models</code> lists. The API key goes in <code>Authorization</code>, or in <code>x-api-key</code> when that option is on.</p>',c:['Request',CURL_INFER]},
+ {t:'Praxis copies the model name into a header',on:['s_pre','praxpre'],ln:['s_pre-praxpre'],txt:'<p>Before Kuadrant runs, Envoy sends the headers and the whole body to the pre-auth Praxis over gRPC. Praxis removes any <code>X-Gateway-Model-Name</code> the client sent, then copies the body\'s <code>model</code> into it, so the gateway can route on the body and Authorino can see which model is wanted.</p><p>Bodies are capped at 10 MiB; bigger ones get <code>413</code>. If Praxis is down, the request fails: the filter is set to fail closed.</p>',c:['pre-auth filter chain',PRE_CHAIN]},
+ {t:'Authorino checks the key against PostgreSQL',on:['s_kd','authz','api','pg'],ln:['s_kd-authz','authz-api','api-pg'],txt:'<p>The wasm-shim hands the request to Authorino. A header that starts <code>Bearer sk-oai-</code> is treated as an API key; anything else falls through to an OpenShift TokenReview or, if configured, OIDC.</p><p>For a key, Authorino posts it to maas-api, which splits off the key ID, hashes, and looks up the hash for this tenant. The answer is cached in Authorino for 60 seconds.</p>',c:['Authentication and key check',AUTHN],extra:['The lookup in maas-api',VALIDATE_SQL]},
+ {t:'maas-api picks the subscription; Authorino decides',on:['s_kd','authz','api'],ln:['s_kd-authz','authz-api'],txt:'<p>Next Authorino asks maas-api which subscription applies, sending the user\'s groups, the model, and the subscription bound to the key. maas-api checks the <code>MaaSAuthPolicy</code> and <code>MaaSSubscription</code> resources and answers with <code>accessAllowed</code>.</p><p>Authorization also refuses any request that brings its own <code>x-maas-*</code> identity headers, so clients cannot pose as someone else.</p>',c:['Subscription lookup and the decision',SUBSEL]},
+ {t:'Authorino adds trusted headers',on:['s_kd','authz'],ln:['s_kd-authz'],txt:'<p>On success, Authorino writes the user, groups and subscription into request headers. It also sets the two llm-d flow-control headers from the subscription: the objective (from <code>spec.inferencePriority</code>) and the fairness ID (the MaaS tenant name). Whatever the client put there is replaced.</p>',c:['Headers added on success',RESP_HDRS]},
+ {t:'Limitador checks the token budget',on:['s_kd','lim'],ln:['s_kd-lim'],txt:'<p>The same wasm-shim then asks Limitador whether the counter for this subscription and user is still under its limit. If not, the client gets <code>429</code> here and the model never sees the request.</p><p>A gateway-wide <code>gateway-default-deny</code> policy with a limit of 0 catches model paths that have no subscription policy at all.</p>',c:['TokenRateLimitPolicy (one limit shown)',TRLP_SNIP]},
+ {t:'Praxis strips credentials and turns on usage',on:['s_post','praxpost'],ln:['s_post-praxpost'],txt:'<p>The post-auth Praxis removes the caller\'s <code>Authorization</code>, <code>x-api-key</code> and every <code>x-maas-*</code> header, so the model server never sees a key. For streamed chat it sets <code>stream_options.include_usage</code>, so the last chunk carries token counts.</p><p>For an <code>ExternalModel</code> (a hosted provider), this chain also picks the provider, translates the API if needed, and injects the provider\'s own credential.</p>',c:['post-auth filter chain',POST_CHAIN]},
+ {t:'The llm-d router picks a pod',on:['s_epp','epp'],ln:['s_epp-epp'],txt:'<p>The endpoint picker reads the objective and fairness headers that Authorino set and schedules the request with llm-d flow control: higher priority objectives go first when the pool is busy, and tenants share fairly.</p>',c:['Headers the router sees',RESP_HDRS.split('\n').slice(5).join('\n')]},
+ {t:'The reply is counted on the way back',on:['s_rt','model','s_kd','lim'],ln:['s_rt-model','s_kd-lim'],txt:'<p>The model server answers. On the way out, the wasm-shim reads <code>usage.total_tokens</code> from the body and adds it to the Limitador counter. Prompt and completion tokens are not counted apart: it is one total.</p>',c:['End of a streamed reply',USAGE]}
+],
+mint:[
+ {t:'The user asks for a key',on:['client','s_pre'],ln:['client-s_pre'],txt:'<p>Keys are made with an identity token, not with another key. Here the user sends their OpenShift token. The pre-auth Praxis runs on every path but finds no model in this body.</p>',c:['Request',MINT_CURL]},
+ {t:'Authorino checks the OpenShift token',on:['s_kd','authz'],ln:['s_kd-authz'],txt:'<p>The token does not start <code>sk-oai-</code>, so the API-key method is skipped and a Kubernetes TokenReview checks it. API keys are refused on the key-management paths, so a stolen key cannot make more keys.</p>',c:['The rules that apply',MINT_DENY]},
+ {t:'The route goes straight to maas-api',on:['s_post','s_rt','api'],ln:['s_rt-api'],txt:'<p>maas-api is itself a route on the gateway, <code>/maas-api/*</code>. The post-auth Praxis and the router\'s ext_proc are switched off for that route, so maas-api receives the identity headers Authorino added.</p>',c:['Who called',`X-MaaS-Username: alice
+X-MaaS-Group: <the user's groups>
+# set by Authorino from the TokenReview; client copies are refused`]},
+ {t:'maas-api makes the key and stores only the hash',on:['api','pg'],ln:['api-pg'],txt:'<p>maas-api checks that the user may use the subscription, draws 12 random bytes for the key ID and 32 for the secret, encodes both in base62, and inserts a row with the SHA-256 hash. The expiry is capped by <code>maxExpirationDays</code>.</p>',c:['The insert, in effect',`INSERT INTO api_keys (id, username, name, key_hash, user_groups,
+                      subscription, tenant, expires_at)
+VALUES ($1, 'alice', 'laptop', '<64 hex>', '{system:authenticated,premium-user}',
+        'premium-simulator-subscription', 'models-as-a-service', now() + '30 days')`]},
+ {t:'The key comes back once',on:['client','api'],ln:['s_rt-api','client-s_pre'],txt:'<p>The response holds the only copy of the key. Lists and reads later show the prefix, never the key. Lose it and you make a new one.</p>',c:['Response',MINT_RESP]}
+],
+batch:[
+ {t:'The user uploads a file and creates a batch',on:['client','s_pre'],ln:['client-s_pre'],txt:'<p>Same host, same key. <code>/v1/files</code> and <code>/v1/batches</code> are routes on the tenant\'s gateway that point at the Batch Gateway API server.</p>',c:['Requests',BATCH_CURL]},
+ {t:'MaaS checks the key and counts the creation',on:['s_kd','authz','api','pg','lim'],ln:['s_kd-authz','authz-api','api-pg','s_kd-lim'],txt:'<p>Since RHOAI 3.7, <code>maas-gateway-auth</code> covers the batch paths: keys, OpenShift tokens and OIDC all work, and <code>X-MaaS-Username</code> is set. There is no model here, so no subscription is picked.</p><p>A separate <code>RateLimitPolicy</code> counts <code>POST /v1/batches</code> and <code>POST /v1/files</code> per user. Listing, polling, downloads and cancel are not counted.</p>',c:['Batch creation limit',BATCH_RLP]},
+ {t:'Post-auth Praxis runs on the batch path',on:['s_post','praxpost'],ln:['s_post-praxpost'],txt:'<p>The header filter\'s skip list has <code>/maas-api</code>, <code>/v1/models</code>, <code>/v1/subscriptions</code>, <code>/v1/api-keys</code> and <code>/v1/me</code>, but not the batch paths, and ext_proc is only switched off on the maas-api route. Read literally, Praxis would remove <code>X-MaaS-Username</code> and <code>Authorization</code> before the Batch Gateway sees them. See the open questions below.</p>',c:['Paths the strip skips',POST_CHAIN.split('\n').slice(0,11).join('\n')]},
+ {t:'The Batch API server takes the user as its tenant',on:['s_rt','bapi'],ln:['s_rt-bapi'],txt:'<p>The Batch Gateway reads its tenant from <code>X-MaaS-Username</code>. So in the batch tables, <code>tenant_id</code> is the MaaS user name, not the MaaS tenant. It saves the caller\'s <code>Authorization</code> with the job, so the work can run later as that user.</p>',c:['Batch Gateway API server config',BATCH_API]},
+ {t:'The processor sends each line back through the gateway',on:['bapi','bproc','client','s_pre'],ln:['bapi-bproc','bproc-client','client-s_pre'],txt:'<p>A processor picks up the job and calls the gateway once per line, with the user\'s saved key and its own flow-control headers that mark the work as low priority batch.</p>',c:['Each line becomes a call',BATCH_PROC]},
+ {t:'Every line is checked and counted as the user',on:['s_kd','authz','lim','s_post','s_epp','epp','s_rt','model'],ln:['s_kd-authz','s_kd-lim','s_post-praxpost','s_epp-epp','s_rt-model'],txt:'<p>Each line goes through the whole inference path above. Its tokens come out of the user\'s own subscription budget. On a <code>429</code> the processor backs off, retries that line, and lowers how many it sends at once.</p><p>Authorino also rewrites the objective and fairness headers from the subscription, so the batch priority the processor set is replaced by the user\'s normal one.</p>',c:['What MaaS changes',BATCH_AGAIN]}
+]};
+
+const KPATH=[
+ ['Parse','Split <code>sk-oai-&lt;id&gt;_&lt;secret&gt;</code> at the first underscore.'],
+ ['Hash','<code>SHA-256(id + "\\0" + secret)</code>, as 64 hex characters.'],
+ ['Look up','By hash and tenant, skipping soft-deleted rows, on the read replica if there is one.'],
+ ['Check','Status active, not past <code>expires_at</code>. Expired rows are marked <code>expired</code> on the spot.'],
+ ['Answer','User, groups, key name and the bound subscription go back to Authorino, cached for 60 seconds.']
+];
+const KEYGEN=`// maas-api internal/api_keys/keygen.go (trimmed)
+const (
+    KeyPrefix      = "sk-oai-"
+    KeyIDSeparator = "_"
+    keyIDBytes     = 12   // 96 bits, about 16 base62 chars
+    entropyBytes   = 32   // 256 bits, about 43 base62 chars
+)
+func GenerateAPIKey() (plaintext, hash, prefix string, err error) {
+    keyID  := encodeBase62(random(keyIDBytes))
+    secret := encodeBase62(random(entropyBytes))
+    plaintext = KeyPrefix + keyID + KeyIDSeparator + secret
+    hash      = hashWithSalt(keyID, secret)
+    prefix    = KeyPrefix + keyID[:12] + "..."
+    return
+}
+func hashWithSalt(keyID, secret string) string {
+    h := sha256.Sum256([]byte(keyID + "\\x00" + secret))
+    return hex.EncodeToString(h[:])
+}`;
+
+const TLS=[
+ ['Client to Gateway','HTTPS. The gateway ends TLS with its own certificate.','The gateway proves itself to the client. The client proves itself with a key or token, not a certificate.'],
+ ['Gateway to Authorino','gRPC over TLS on port 50051. Authorino\'s listener uses <code>authorino-server-cert</code>, made by the service CA. maas-controller warns if it is missing.','Authorino proves itself to the wasm-shim. Nothing proves the gateway to Authorino.'],
+ ['Authorino to maas-api','HTTPS on 8443. Authorino trusts the service CA through <code>SSL_CERT_FILE</code>.','maas-api proves itself. Authorino sends no client certificate.'],
+ ['Gateway to maas-api','HTTPS on 8443 through an Istio <code>DestinationRule</code>, until <code>BackendTLSPolicy</code> is supported. Serving cert <code>maas-api-serving-cert</code>, TLS 1.2 or newer.','maas-api proves itself.'],
+ ['Gateway to Praxis','gRPC over TLS (HTTP/2), <code>DestinationRule</code> mode <code>SIMPLE</code>. The gateway checks the certificate\'s name.','Praxis proves itself. No client certificate.'],
+ ['Gateway to model servers','HTTPS when the <code>LLMInferenceService</code> has TLS on: KServe starts vLLM with <code>--ssl-certfile</code> from the service CA.','The model server proves itself.'],
+ ['Gateway to an ExternalModel','TLS origination, <code>DestinationRule</code> mode <code>SIMPLE</code>. The annotation <code>maas.opendatahub.io/tls: "false"</code> turns it off.','The provider proves itself. Praxis injects the provider\'s API key.'],
+ ['maas-api to PostgreSQL','The connection string\'s <code>sslmode</code>. The docs show <code>require</code>: encrypted, server not verified.','Nothing is verified unless you use <code>verify-full</code>.'],
+ ['Gateway to Limitador','Kuadrant\'s own wiring. MaaS does not configure it.','Not set by MaaS.']
+];
+const MTLS=[
+ ['Authorino X.509 client auth','Authorino can authenticate callers by client certificate. MaaS uses keys and tokens instead.'],
+ ['Praxis client certificates','praxis-extproc can require client certificates with <code>tls.ca_cert_path</code>. The MaaS config leaves it unset.'],
+ ['Istio mutual TLS','A <code>DestinationRule</code> with <code>ISTIO_MUTUAL</code> would give sidecar-to-sidecar mTLS. MaaS uses <code>SIMPLE</code>.'],
+ ['SPIFFE peer checks','Praxis has a <code>peer_identity_trust</code> filter that checks a SPIFFE ID on an mTLS peer. Not in the MaaS chains.']
+];
+
+const MIGS=[
+ ['0001','Create the table',`CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    key_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    user_groups TEXT[] NOT NULL,  -- groups at creation time, never updated
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ,
+    last_used_at TIMESTAMPTZ,
+    CONSTRAINT api_keys_status_check CHECK (status IN ('active', 'revoked', 'expired'))
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_username_created ON api_keys(username, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
+CREATE INDEX IF NOT EXISTS idx_api_keys_last_used ON api_keys(last_used_at)
+    WHERE last_used_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_api_keys_user_groups ON api_keys USING GIN (user_groups);`],
+ ['0002','Ephemeral keys',`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS ephemeral BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_api_keys_ephemeral_expired
+ON api_keys(status, expires_at)
+WHERE ephemeral = TRUE;`],
+ ['0003','Bind a subscription',`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS subscription TEXT NOT NULL;`],
+ ['0004','Add tenants',`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS tenant TEXT NOT NULL DEFAULT 'models-as-a-service';
+CREATE INDEX IF NOT EXISTS idx_api_keys_tenant_username_created
+    ON api_keys(tenant, username, created_at DESC);`],
+ ['0005','Unique per tenant',`DROP INDEX IF EXISTS idx_api_keys_key_hash;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash_tenant
+    ON api_keys(key_hash, tenant);`],
+ ['0006','Labels',`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS labels JSONB DEFAULT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'api_keys_labels_is_object'
+    ) THEN
+        ALTER TABLE api_keys ADD CONSTRAINT api_keys_labels_is_object
+            CHECK (labels IS NULL OR jsonb_typeof(labels) = 'object');
+    END IF;
+END
+$$;
+-- run separately by maas-api, outside a transaction:
+-- CREATE INDEX CONCURRENTLY idx_api_keys_labels_gin ON api_keys USING GIN (labels jsonb_path_ops);`],
+ ['0007','Soft delete',`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_api_keys_deleted_at
+    ON api_keys(deleted_at)
+    WHERE deleted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_api_keys_tenant_subscription_active
+    ON api_keys(tenant, subscription)
+    WHERE deleted_at IS NULL;`]
+];
+const PG_FULL=`-- api_keys after migration 0007 (assembled from the migrations)
+CREATE TABLE api_keys (
+    id            TEXT PRIMARY KEY,
+    username      TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    description   TEXT,
+    key_hash      TEXT NOT NULL,          -- hex SHA-256, never the key
+    status        TEXT NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active','revoked','expired')),
+    user_groups   TEXT[] NOT NULL,        -- groups when the key was made
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at    TIMESTAMPTZ,
+    last_used_at  TIMESTAMPTZ,            -- written at most once per debounce window
+    ephemeral     BOOLEAN NOT NULL DEFAULT FALSE,
+    subscription  TEXT NOT NULL,          -- MaaSSubscription bound at mint
+    tenant        TEXT NOT NULL DEFAULT 'models-as-a-service',
+    labels        JSONB DEFAULT NULL
+                  CHECK (labels IS NULL OR jsonb_typeof(labels) = 'object'),
+    deleted_at    TIMESTAMPTZ             -- soft delete
+);`;
+const IDX=[
+ ['idx_api_keys_key_hash_tenant','UNIQUE (key_hash, tenant)','Every key check. Replaced the global unique hash index in 0005.'],
+ ['idx_api_keys_tenant_username_created','(tenant, username, created_at DESC)','Listing a user\'s keys, newest first.'],
+ ['idx_api_keys_username_created','(username, created_at DESC)','The same list before tenants existed. Still created.'],
+ ['idx_api_keys_user_groups','GIN (user_groups)','Finding keys by group, for example when an admin revokes a group.'],
+ ['idx_api_keys_labels_gin','GIN (labels jsonb_path_ops)','Filtering keys by label. Built CONCURRENTLY so it does not lock the table.'],
+ ['idx_api_keys_tenant_subscription_active','(tenant, subscription) WHERE deleted_at IS NULL','Revoking every live key of a subscription.'],
+ ['idx_api_keys_ephemeral_expired','(status, expires_at) WHERE ephemeral','Cleaning up short-lived keys.'],
+ ['idx_api_keys_deleted_at','(deleted_at) WHERE deleted_at IS NOT NULL','Dropping soft-deleted rows after the retention period.'],
+ ['idx_api_keys_last_used','(last_used_at) WHERE last_used_at IS NOT NULL','Finding keys that have not been used for a while.']
+];
+
+const TENANT_TAB=[
+ ['Gateway','Yes. A Gateway cannot be shared by two tenants.',''],
+ ['maas-api','<code>maas-api-&lt;tenant&gt;</code> in the infrastructure namespace (<code>odh-ai-gateway-infra</code> or <code>redhat-ai-gateway-infra</code>), with <code>TENANT_NAME</code> set.',''],
+ ['Praxis','<code>payload-processing-&lt;tenant&gt;</code>, pre-auth and post-auth.',''],
+ ['AuthPolicy','<code>&lt;tenant&gt;-maas-auth</code> on the tenant Gateway (<code>maas-gateway-auth</code> for the default tenant).',''],
+ ['Identity provider','Optional OIDC issuer per tenant, set on the AITenant.','OpenShift TokenReview, when no OIDC is set.'],
+ ['Settings','<code>MaasTenantConfig default-tenant</code> in <code>ai-tenant-&lt;name&gt;</code>: key expiry, telemetry, API translation, batch limits.',''],
+ ['PostgreSQL','Rows carry a <code>tenant</code> value.','One database and one <code>api_keys</code> table.'],
+ ['Model servers','Fairness ID = tenant name, so llm-d shares capacity fairly between tenants.','The same llm-d pools can serve several tenants.'],
+ ['Kuadrant','','One Authorino and one Limitador for the cluster.']
+];
+const AITENANT=`apiVersion: maas.opendatahub.io/v1alpha1
+kind: AITenant
+metadata:
+  name: research
+  namespace: ai-tenants        # every AITenant lives here
+spec:
+  gateway:
+    name: research             # its own Gateway
+  oidc:                        # optional: its own identity provider
+    issuerUrl: "https://keycloak.example.com/realms/research"
+    clientId: research-maas
+    ttl: 300
+# the controller then makes:
+#   Namespace ai-tenant-research, MaasTenantConfig default-tenant,
+#   Deployment maas-api-research, AuthPolicy research-maas-auth, two Roles`;
+const TENANTCFG=`apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaasTenantConfig
+metadata:
+  name: default-tenant           # always this name
+  namespace: ai-tenant-research  # models-as-a-service for the default tenant
+spec:
+  apiKeys:
+    maxExpirationDays: 90
+    deletionRetentionDays: 90
+  telemetry:
+    enabled: true
+  batch:
+    creationRateLimit:           # default 20 per 1m
+      limit: 20
+      window: 1m                 # ^[1-9]\\d{0,3}(s|m|h)$`;
+const SUBSCRIPTION=`apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: premium-simulator-subscription
+  namespace: models-as-a-service
+spec:
+  owner:
+    groups:
+      - name: premium-user
+  modelRefs:
+    - name: premium-simulated-simulated-premium
+      namespace: llm
+      tokenRateLimits:
+        - limit: 1000
+          window: 1m
+  priority: 20            # which subscription wins when a user has several
+  inferencePriority: 10   # optional: llm-d scheduling priority for these requests`;
+
+const FCHAIN=[
+ ['compressor','response side: gzip for clients that asked'],
+ ['ext_proc ipp-pre (Praxis pre-auth)','model name to header; fail closed'],
+ ['Kuadrant wasm-shim','Authorino, then Limitador; tokens counted on the reply'],
+ ['header_to_metadata','identity headers into Envoy metadata'],
+ ['ext_proc ipp (Praxis post-auth)','strip credentials, request ID, usage on, external models'],
+ ['ext_proc EPP (llm-d router)','pick the pod'],
+ ['decompressor','response side: decode before counting'],
+ ['router','send to the model server']
+];
+const PXCARDS=[
+ ['Pre-auth: body-based routing','Headers and the whole body, buffered. Copies <code>/model</code> into <code>X-Gateway-Model-Name</code> and maps publisher model IDs to KServe short names. Runs before auth so Authorino knows the model.'],
+ ['Post-auth: clean up','Removes credentials and <code>x-maas-*</code> headers on every path except the MaaS API ones, adds a request ID, turns on streamed usage, and translates Anthropic <code>/v1/messages</code> when API translation is on.'],
+ ['External models','A separate <code>post-auth</code> chain picks the provider (<code>intelligent_route</code>), translates the request, and swaps in the provider\'s key (<code>credential_inject</code>).']
+];
+const PX_ENVOY=`# EnvoyFilter payload-processing (trimmed), priority 10
+- name: envoy.filters.http.ext_proc.ipp-pre
+  INSERT_BEFORE: <Kuadrant wasm>
+  processing_mode: {request_header_mode: SEND, request_body_mode: BUFFERED}
+  failure_mode_allow: false
+- name: envoy.filters.http.ext_proc.ipp
+  INSERT_AFTER: <Kuadrant wasm>
+  processing_mode: {request_header_mode: SEND, request_body_mode: BUFFERED,
+                    response_header_mode: SEND, response_body_mode: STREAMED}
+# from the file's own comment: "ipp-pre -> auth -> ipp -> EPP -> router"
+# per-route off: maas-api-route rules 0-3 (/v1/models, /v1/subscriptions,
+#                /v1/api-keys, /maas-api/*)`;
+const PX_SERVER=`# both keys share this server block
+server:
+  grpc_address: "0.0.0.0:9004"
+  health_address: "0.0.0.0:50052"
+  metrics_address: "0.0.0.0:9090"
+  max_body_bytes: 10485760       # 10 MiB, then 413
+  metrics_auth: {enabled: true}  # TokenReview + SubjectAccessReview
+  tls:
+    mode: provided               # service CA cert; no client cert asked
+    cert_path: /etc/tls/private/tls.crt
+    key_path: /etc/tls/private/tls.key`;
+const PX_IPP=`# Go back to the Go payload processor for one tenant
+metadata:
+  annotations:
+    maas.opendatahub.io/payload-processing-type: ipp
+# The controller starts the new one, marks it ready,
+# drains the old one for 2 minutes, and falls back after 5 if it never gets ready.`;
+
+const MAP=[
+ ['Tenant (<code>tenant_id</code> on every batch table)','User name from the key or token','<code>X-MaaS-Username</code>, set by Authorino. One MaaS user is one batch tenant; the MaaS tenant is not passed.'],
+ ['Proxy token (<code>X-Gateway-Token</code>)','Not set by MaaS','Behind MaaS the API server needs <code>allowAnonymousTenant: true</code> (what the ODH operator renders when unset) or another proxy that adds the token.'],
+ ['Who may create batches','A valid key or token for the tenant','No model is named on create, so no subscription is picked then. Each line\'s model and budget are checked when the line runs.'],
+ ['Create rate','<code>spec.batch.creationRateLimit</code>, 20 per minute','Per user, per tenant gateway. Polling and downloads are free.'],
+ ['Running the lines','<code>passThroughHeaders: [Authorization]</code>','The processor replays the user\'s key, so each line is a normal MaaS inference call.'],
+ ['Token budget','The user\'s <code>MaaSSubscription</code>','Every line\'s tokens come out of it. On <code>429</code> the processor backs off and retries.'],
+ ['Priority for batch work','<code>spec.inferencePriority</code>','Authorino overwrites the objective header, so the subscription\'s priority wins over the batch one.'],
+ ['Fairness ID','MaaS tenant name','Also overwritten: the job tenant the processor sends is replaced by the MaaS tenant.']
+];
+const BCARDS=[
+ ['Upgrading to 3.7','Delete the old <code>batch-auth</code> AuthPolicy and <code>batch-ratelimit</code> RateLimitPolicy from 3.6. <code>maas-gateway-auth</code> now covers the batch paths.'],
+ ['One route, two tenants','If one batch route is attached to two tenants\' gateways with different limits, Kuadrant enforces one, and the tenant reports <code>BatchCreationLimitNotApplied</code>.'],
+ ['Keys must outlive the job','The saved key is replayed for every line. A key that expires or is revoked mid-job, or a short-lived OpenShift token, makes the remaining lines fail with <code>401</code>.']
+];
+const OPEN=[
+ ['Does the Batch Gateway get the user at all?','The post-auth Praxis strips <code>x-maas-username</code> and <code>authorization</code> on every path not in its skip list, and <code>/v1/batches</code> and <code>/v1/files</code> are not in it. Read literally, the API server would see no tenant (falling back to <code>default</code> with anonymous tenants allowed) and save no key to replay. The 3.7 upgrade notes say batch works, so something not visible in the source may cover it. Test with two users and compare the <code>tenant_id</code> stored.'],
+ ['Batch work loses its low priority','The processor marks lines with a sheddable batch objective. MaaS replaces that header with the subscription\'s objective on every request, and nothing exempts batch. Batch lines would then compete with chat at the user\'s normal priority. A batch-only subscription with a negative <code>inferencePriority</code> may be the way to keep them low.'],
+ ['No proxy token','MaaS does not add <code>X-Gateway-Token</code>, so the API server must accept anonymous tenants, which also turns off the proxy token check. Only a NetworkPolicy then stops callers reaching the API server around the gateway.'],
+ ['User names can collide','Batch data is keyed by user name only. If one batch route serves two tenants with different identity providers, the same name in both would share batch data. Separate batch routes per tenant avoid this.']
+];
+const SOURCES=[
+ ['Models-as-a-Service','<a href="https://github.com/opendatahub-io/models-as-a-service">opendatahub-io/models-as-a-service</a> main at d53eb15 (15 December 2026): <code>maas-controller</code> (maasauthpolicy_controller.go, tenant_batch_creation_limit.go), <code>maas-api</code> (keygen.go, store_postgres.go, db/schema), docs on TLS, quotas, caching, tenants and the 3.7 upgrade.'],
+ ['Praxis','<a href="https://github.com/praxis-proxy/praxis">praxis-proxy/praxis</a> a72b61b, <a href="https://github.com/praxis-proxy/ai">praxis-proxy/ai</a> 8c63bd4, <a href="https://github.com/opendatahub-io/praxis-extproc">opendatahub-io/praxis-extproc</a> f340e9f: architecture docs, filter reference, ext_proc server and the ConfigMap.'],
+ ['AI Gateway','<a href="https://github.com/opendatahub-io/ai-gateway-controller">ai-gateway-controller</a> 63e55ac (EnvoyFilter, Praxis manifests), <a href="https://github.com/opendatahub-io/ai-gateway-operator">ai-gateway-operator</a> 8b75ea7, <a href="https://github.com/opendatahub-io/ai-gateway-payload-processing">ai-gateway-payload-processing</a> 804c4a7.'],
+ ['llm-d Batch Gateway','<a href="https://github.com/llm-d/llm-d-batch-gateway">llm-d/llm-d-batch-gateway</a> c101edd (values.yaml, batch_handler.go, processor headers), <a href="https://github.com/opendatahub-io/llm-d-batch-gateway-operator">llm-d-batch-gateway-operator</a> 068034d, <a href="https://github.com/llm-d/llm-d-async">llm-d-async</a> d22573b.'],
+ ['KServe','<a href="https://github.com/opendatahub-io/kserve">opendatahub-io/kserve</a> 04f6fb5: <code>config/llmisvcconfig</code>, vLLM TLS flags.'],
+ ['Kuadrant','<a href="https://docs.kuadrant.io/">Kuadrant docs</a>: AuthPolicy, RateLimitPolicy, TokenRateLimitPolicy, Authorino and Limitador.']
+];
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+let codeN=0;
+function code(title,y){const id='code'+(++codeN);return '<div class="codehead"><span>'+esc(title)+'</span><button class="copy" type="button" data-copy="'+id+'">Copy</button></div><pre id="'+id+'">'+esc(y)+'</pre>';}
+document.addEventListener('click',e=>{const b=e.target.closest('button.copy[data-copy]');if(!b)return;const pre=$(b.dataset.copy);if(!pre)return;
+ const done=()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400);};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(pre.textContent).then(done,()=>{});});
+function tabs(box,items,label,render){box.innerHTML='';const bs=items.map((it,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.id=box.id+'-'+i;
+ b.innerHTML=label(it,i);b.addEventListener('click',()=>pick(i));box.appendChild(b);return b;});
+ function pick(i){bs.forEach((b,j)=>b.setAttribute('aria-selected',j===i?'true':'false'));render(items[i],i);}
+ pick(0);return pick;}
+function rows(tb,heads,data){tb.innerHTML=data.map(r=>'<tr>'+r.map((c,i)=>'<td data-l="'+heads[i]+'">'+c+'</td>').join('')+'</tr>').join('');}
+function cards(box,data,cls){box.innerHTML=data.map(([h,p])=>'<div class="card'+(cls?' '+cls:'')+'"><h3>'+h+'</h3><p>'+p+'</p></div>').join('');}
+function seg(g,cb){const bs=[...g.querySelectorAll('button')];bs.forEach(b=>b.addEventListener('click',()=>{bs.forEach(x=>x.setAttribute('aria-checked',x===b?'true':'false'));cb(b);}));}
+
+/* theme */
+(()=>{const b=$('theme'),r=document.documentElement;const set=t=>{r.dataset.theme=t;b.textContent=t==='dark'?'Light':'Dark';};
+ b.addEventListener('click',()=>set(r.dataset.theme==='dark'?'light':'dark'));set(r.dataset.theme||'dark');})();
+
+/* pieces */
+cards($('piecegrid'),PIECES);
+rows($('vertab').tBodies[0],['Version','What it means'],VERSIONS);
+
+/* request walkthrough */
+let FLOW='infer',rcur=0;
+function drawR(){const st=FLOWS[FLOW][rcur];const on=new Set(st.on),ln=new Set(st.ln);let h='';
+ h+='<rect class="gwbox" x="118" y="118" width="534" height="118" rx="16"/><text class="ts" x="132" y="137">Gateway (Envoy), one filter chain</text>';
+ Object.entries(RE).forEach(([k,d])=>{const opt=k==='s_rt-api'||k==='bproc-client'||k==='bapi-bproc'||k==='s_rt-bapi';
+  if(k==='s_rt-api'&&!ln.has(k))return;if(opt&&k!=='s_rt-api'&&FLOW!=='batch')return;
+  h+='<path class="ln'+(ln.has(k)?' on':'')+'" d="'+d+'"/>';});
+ Object.entries(RN).forEach(([k,n])=>{const [x,y,w,hh,lab,sub,kind]=n;if((kind==='bg')&&FLOW!=='batch')return;
+  const hot=on.has(k);h+='<rect class="nd '+kind+(hot?' on':'')+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+hh+'" rx="11"/>'+
+  '<text class="nt'+(hot?' on':'')+'" x="'+(x+w/2)+'" y="'+(y+(sub?hh/2-2:hh/2+5))+'" text-anchor="middle">'+lab+'</text>'+(sub?'<text class="ts'+(hot?' on':'')+'" x="'+(x+w/2)+'" y="'+(y+hh/2+15)+'" text-anchor="middle">'+sub+'</text>':'');});
+ $('rsvg').innerHTML=h;
+ $('rd').innerHTML='<div><span class="tag">step '+(rcur+1)+' of '+FLOWS[FLOW].length+'</span><h3 style="margin-top:8px">'+st.t+'</h3>'+st.txt+'</div><div>'+(st.extra?code(st.extra[0],st.extra[1]):'')+code(st.c[0],st.c[1])+'</div>';
+ [...$('rsteps').children].forEach((b,i)=>b.setAttribute('aria-selected',i===rcur?'true':'false'));
+ $('rd').setAttribute('aria-labelledby','rsteps-'+rcur);
+ $('rprev').disabled=rcur===0;$('rnext').disabled=rcur===FLOWS[FLOW].length-1;}
+function buildSteps(){const box=$('rsteps');box.innerHTML='';FLOWS[FLOW].forEach((st,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.id='rsteps-'+i;
+  b.textContent=String(i+1);b.title=st.t;b.setAttribute('aria-label',st.t);b.addEventListener('click',()=>{rcur=i;drawR();});box.appendChild(b);});}
+seg($('flowsel'),b=>{FLOW=b.dataset.f;rcur=0;buildSteps();drawR();});
+$('rprev').addEventListener('click',()=>{if(rcur>0){rcur--;drawR();}});
+$('rnext').addEventListener('click',()=>{if(rcur<FLOWS[FLOW].length-1){rcur++;drawR();}});
+buildSteps();drawR();
+
+/* api keys */
+const B62='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+function base62(bytes){let n=0n;for(const b of bytes)n=(n<<8n)|BigInt(b);if(n===0n)return '0';let s='';while(n>0n){s=B62[Number(n%62n)]+s;n/=62n;}return s;}
+async function sha256hex(str){if(!(window.crypto&&crypto.subtle))return null;const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str));return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('');}
+function rnd(n){const a=new Uint8Array(n);crypto.getRandomValues(a);return a;}
+async function newKey(){const id=base62(rnd(12)),sec=base62(rnd(32));const key='sk-oai-'+id+'_'+sec;const h=await sha256hex(id+'\0'+sec);
+ $('kshow').innerHTML='<span class="kp">sk-oai-</span><span class="ki">'+id+'</span><span class="kp">_</span><span class="ks">'+sec+'</span>';
+ rows($('ktab').tBodies[0],['Part','Value','Where it goes'],[
+  ['Prefix','<code>sk-oai-</code>','Lets Authorino pick the API-key method with one regular expression.'],
+  ['Key ID','<code class="ki">'+id+'</code>','Inside the key. Also the salt for the hash. The first 12 characters show in lists.'],
+  ['Secret','<code class="ks">'+sec+'</code>','Inside the key only. Never stored, never logged.'],
+  ['key_hash','<code>'+(h||'(needs a secure context)')+'</code>','The only thing saved in PostgreSQL, next to the tenant.'],
+  ['Display prefix','<code>sk-oai-'+id.slice(0,12)+'...</code>','Returned by list calls so people can tell keys apart.']]);
+ return key;}
+$('kgen').addEventListener('click',newKey);
+$('kcode').innerHTML=code('maas-api key generation',KEYGEN);
+$('kpath').innerHTML=KPATH.map(([b,s])=>'<div><b>'+b+'</b><span>'+s+'</span></div>').join('');
+newKey();
+
+/* token limits */
+(()=>{let used=0,size=120,n=0;const log=$('llog');
+ const lim=()=>Math.max(1,parseInt($('llim').value,10)||1000);
+ function draw(){const L=lim();$('lbar').style.width=Math.min(100,used/L*100)+'%';$('lbar').className=used>=L?'over':'';$('lcap').textContent=used+' of '+L+' tokens used in this '+($('lwin').value||'1m')+' window';}
+ function add(t,cls){const li=document.createElement('li');li.className=cls;li.innerHTML=t;log.prepend(li);while(log.children.length>6)log.lastChild.remove();}
+ $('lsend').addEventListener('click',()=>{n++;const L=lim();
+  if(used>=L){add('<b>#'+n+'</b> <code>429 Too Many Requests</code>: counter is at '+used+', limit '+L+'. Refused before the model.','no');draw();return;}
+  const t=Math.max(5,Math.round(size*(0.6+Math.random()*0.8)));const before=used;used+=t;
+  add('<b>#'+n+'</b> <code>200</code>: let in at '+before+', reply had <code>total_tokens: '+t+'</code>, counter now '+used+(used>L?' (past the limit)':''),used>L?'warn':'ok');draw();});
+ $('lreset').addEventListener('click',()=>{used=0;n=0;log.innerHTML='';draw();});
+ seg($('lsize'),b=>{size=+b.dataset.n;});
+ async function yaml(){const L=lim(),w=($('lwin').value||'1m').trim();const sub=$('lsub').value.trim()||'sub';const m=($('lmod').value.trim()||'llm/model').split('/');
+  const mns=m.length>1?m[0]:'llm',mn=m.length>1?m.slice(1).join('/'):m[0];
+  const h=await sha256hex('models-as-a-service/'+sub+'@'+mns+'/'+mn);const id=h?h.slice(0,16):'<16 hex>';
+  $('lyaml').innerHTML=code('The limit maas-controller writes for this subscription',TRLP_SNIP.replace('<model route>','<'+mn+' route>').replace(/1000/g,L).replace(/1m/g,w).replace('<16 hex>',id))+code('From this subscription',SUBSCRIPTION.replace(/premium-simulator-subscription/,sub).replace(/premium-simulated-simulated-premium/,mn).replace(/namespace: llm/,'namespace: '+mns).replace(/limit: 1000/,'limit: '+L).replace(/window: 1m/,'window: '+w));
+  draw();}
+ ['llim','lwin','lsub','lmod'].forEach(i=>$(i).addEventListener('input',yaml));
+ yaml();})();
+
+/* tls */
+(()=>{const N={client:[10,98,110,54,'Client'],gw:[170,98,130,54,'Gateway'],authz:[380,10,130,50,'Authorino'],api:[590,10,130,50,'maas-api'],pg:[770,98,120,54,'PostgreSQL'],
+  px:[380,100,130,50,'Praxis'],model:[590,100,130,50,'Model servers'],lim:[380,190,130,50,'Limitador'],ext:[590,190,130,50,'ExternalModel']};
+ const E=[['client','gw','TLS','t'],['gw','authz','TLS','t'],['authz','api','TLS','t'],['api','pg','sslmode','p'],['gw','px','TLS','t'],['gw','model','TLS','t'],['gw','lim','not MaaS','n'],['gw','ext','TLS','t']];
+ const c=k=>{const n=N[k];return [n[0]+n[2]/2,n[1]+n[3]/2];};let h='';
+ E.forEach(([a,b,l,k])=>{const [x1,y1]=c(a),[x2,y2]=c(b);h+='<path class="tl '+k+'" d="M'+x1+' '+y1+' L'+x2+' '+y2+'"/>';});
+ E.forEach(([a,b,l,k])=>{const [x1,y1]=c(a),[x2,y2]=c(b);const mx=(x1+x2)/2,my=(y1+y2)/2;const w=l.length*7+16;h+='<rect class="tp '+k+'" x="'+(mx-w/2)+'" y="'+(my-11)+'" width="'+w+'" height="22" rx="11"/><text class="tpt '+k+'" x="'+mx+'" y="'+(my+4)+'" text-anchor="middle">'+l+'</text>';});
+ Object.values(N).forEach(([x,y,w,hh,l])=>{h+='<rect class="nd2" x="'+x+'" y="'+y+'" width="'+w+'" height="'+hh+'" rx="11"/><text class="nt2" x="'+(x+w/2)+'" y="'+(y+hh/2+5)+'" text-anchor="middle">'+l+'</text>';});
+ h+='<text class="ts" x="10" y="240">TLS = server certificate checked against the service CA; no client certificate anywhere</text>';
+ $('tsvg').innerHTML=h;})();
+rows($('tlstab').tBodies[0],['Hop','How','Who proves what'],TLS);
+cards($('mtlsgrid'),MTLS);
+
+/* postgres */
+$('pgfull').innerHTML=code('The table today',PG_FULL);
+tabs($('migtabs'),MIGS,m=>m[0],m=>{$('migd').innerHTML=code(m[0]+' '+m[1],m[2]);});
+rows($('idxtab').tBodies[0],['Index','Columns','What uses it'],IDX.map(r=>['<code>'+r[0]+'</code>','<code>'+esc(r[1])+'</code>',r[2]]));
+$('pgval').innerHTML=code('The query behind every key check',VALIDATE_SQL);
+
+/* tenants */
+(()=>{let h='';const col=(x,t,gw,api,px,ap)=>{h+='<text class="th" x="'+x+'" y="24">Tenant: '+t+'</text>';
+  [[x,40,gw[0],gw[1]],[x+200,40,api[0],api[1]],[x,104,px[0],px[1]],[x+200,104,ap[0],ap[1]]].forEach(([bx,by,a,b])=>{h+='<rect class="nd2" x="'+bx+'" y="'+by+'" width="190" height="54" rx="11"/><text class="nt2" x="'+(bx+95)+'" y="'+(by+24)+'" text-anchor="middle">'+a+'</text><text class="ts" x="'+(bx+95)+'" y="'+(by+42)+'" text-anchor="middle">'+b+'</text>';});};
+ h+='<path class="tl t" d="M315 94 V104"/><path class="tl t" d="M765 94 V104"/>';
+ h+='<path class="sh" d="M315 158 C315 190 450 190 450 210"/><path class="sh" d="M765 158 C765 190 450 190 450 210"/>';
+ h+='<path class="sh" d="M115 158 V210"/><path class="sh" d="M565 158 C565 190 145 190 145 210"/>';
+ h+='<path class="sh" d="M115 94 C80 180 755 150 755 210"/><path class="sh" d="M565 94 C600 150 755 170 755 210"/>';
+ col(20,'models-as-a-service',['Gateway','maas-default-gateway'],['maas-api','TENANT_NAME=models-as-a-service'],['Praxis pre + post','payload-processing'],['AuthPolicy','maas-gateway-auth']);
+ col(470,'research',['Gateway','research'],['maas-api-research','TENANT_NAME=research'],['Praxis pre + post','payload-processing-research'],['AuthPolicy','research-maas-auth']);
+ [[20,'Kuadrant','one Authorino, one Limitador'],[325,'PostgreSQL','one api_keys table, tenant column'],[630,'Model servers','fairness ID = tenant name']].forEach(([x,a,b])=>{h+='<rect class="nd2 shr" x="'+x+'" y="210" width="250" height="58" rx="11"/><text class="nt2" x="'+(x+125)+'" y="235" text-anchor="middle">'+a+'</text><text class="ts" x="'+(x+125)+'" y="254" text-anchor="middle">'+b+'</text>';});
+ h+='<text class="ts" x="20" y="300">Shared. Each maas-api reads only rows where tenant matches its TENANT_NAME.</text>';
+ h+='<text class="ts" x="20" y="320">The AITenant name is capped at 41 characters so derived names fit.</text>';
+ $('tnsvg').innerHTML=h;})();
+rows($('tntab').tBodies[0],['Piece','Per tenant','Shared'],TENANT_TAB);
+tabs($('tnytabs'),[['AITenant',AITENANT],['MaasTenantConfig',TENANTCFG],['MaaSSubscription',SUBSCRIPTION]],t=>t[0],t=>{$('tnyd').innerHTML=code(t[0],t[1]);});
+
+/* praxis */
+$('fchain').innerHTML=FCHAIN.map(([a,b])=>'<div>'+esc(a)+'<small>'+esc(b)+'</small></div>').join('');
+cards($('pxcards'),PXCARDS);
+tabs($('pxtabs'),[['pre-extproc.yaml',PRE_CHAIN],['extproc.yaml',POST_CHAIN],['server block',PX_SERVER],['EnvoyFilter',PX_ENVOY],['back to IPP',PX_IPP]],t=>t[0],t=>{$('pxd').innerHTML=code(t[0],t[1]);});
+
+/* batch */
+rows($('maptab').tBodies[0],['Batch Gateway','MaaS','How they connect'],MAP);
+$('bcode1').innerHTML=code('MaaS: batch creation limit',BATCH_RLP);
+$('bcode2').innerHTML=code('Batch Gateway: who the caller is',BATCH_API)+code('Batch Gateway: each line it sends',BATCH_PROC);
+cards($('bcards'),BCARDS);
+cards($('opengrid'),OPEN,'oq');
+cards($('srcgrid'),SOURCES);
+
+}
+</script>
+</body>
+</html>
