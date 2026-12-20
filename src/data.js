@@ -44,7 +44,7 @@ const RE={
  'bapi-bproc':'M788 192 V236','bproc-client':'M690 265 C620 340 90 345 54 206'
 };
 const CURL_INFER=`curl -sS "https://\${HOST}/v1/chat/completions" \\
-  -H "Authorization: Bearer sk-oai-8K3xQ2mW9pTz4rLb_Yv7…" \\
+  -H "Authorization: Bearer sk-oai-EXAMPLE_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"model": "premium-simulated-simulated-premium",
        "messages": [{"role": "user", "content": "Hello"}],
@@ -169,8 +169,8 @@ openshift-identities:
   kubernetesTokenReview: {audiences: [<cluster audience>]}   # checks the oc token`;
 const MINT_RESP=`HTTP/1.1 201 Created
 {
-  "key": "sk-oai-8K3xQ2mW9pTz4rLb_Yv7…",   <- only time it is shown
-  "keyPrefix": "sk-oai-8K3xQ2mW9pTz...",
+  "key": "sk-oai-EXAMPLE_KEY",   <- only time it is shown
+  "keyPrefix": "sk-oai-EXAMPLE...",
   "name": "laptop",
   "subscription": "premium-simulator-subscription",
   "expiresAt": "2027-01-15T00:20:25Z"
