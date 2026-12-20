@@ -1,0 +1,5 @@
+[allowlist]
+description = "Invented, truncated example MaaS API key used in earlier docs (replaced by sk-oai-EXAMPLE_KEY)"
+# Matches the old example in past commits of src/data.js and index.html.
+# "[z]" matches "z" but keeps the exact old string out of this file.
+regexes = ['''sk-oai-8K3xQ2mW9pT[z]''']
